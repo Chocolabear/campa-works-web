@@ -142,3 +142,51 @@
   padding: 40px 0 !important;
   color: #888888;
 }
+
+.panel_overlay { 
+  position: fixed; inset: 0; background: rgba(0,0,0,.3); z-index: 99;
+}
+
+.side_panel {
+  position: fixed; top: 0; right: 0; height: 100vh; width: 360px;
+  background: #fff; box-shadow: -4px 0 12px rgba(0,0,0,.1);
+  transform: translateX(100%); transition: transform .25s ease;
+  z-index: 100; padding: 24px; box-sizing: border-box;
+}
+
+.side_panel.open {
+transform: translateX(0);
+}
+
+.panel_header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.panel_close {
+  background: none;
+  border: none;
+font-size: 24px;
+cursor: pointer;
+}
+
+.panel_form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.panel_form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+}
+
+.panel_form input {
+padding: 8px 10px;
+border: 1px solid #ddd;
+border-radius: 6px;
+}

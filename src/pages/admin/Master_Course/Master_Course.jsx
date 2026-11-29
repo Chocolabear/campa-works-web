@@ -1,9 +1,32 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import './Master_Course.css';
 import * as XLSX from 'xlsx';
 import axios from 'axios';
 import downloadIcon from '../../../assets/icons/down.png';
 import searchIcon from '../../../assets/icons/sear.png';
+
+const SELECTED_YEAR = new Date().getFullYear() + 1;
+const offeredYear = (curriculum) => curriculum.semester.year + curriculum.grade - 1;
+
+const countSections = (sections) => {
+    const counts = {};
+    sections.forEach((section) => {
+        const id = section.course_curriculum?.master_course_id?.id;
+        const curriculum = section.course_curriculum?.curriculum;
+        if (id == null || !curriculum?.semester) return;
+        const key = `${offeredYear(curriculum)}-${curriculum.semester.semester_}`;
+        counts[id] ||= {};
+        counts[id][key] = (counts[id][key] || 0) + 1;
+    });
+    return counts;
+};
+const SEMESTER_TABS = [['FIRST', '1학기'], ['SECOND', '2학기']];
+const CATEGORY_LABEL = {
+    MAJOR_REQUIRED: '전공필수', MAJOR_ELECTIVE: '전공', GENERAL_ELECTIVE: '교양',
+    TEACHER_EDUCATION: '교직', FREE_ELECTIVE: '일반선택',
+};
+const CATEGORY_ORDER = Object.keys(CATEGORY_LABEL);
+const SEMESTER_LABEL = { FIRST: '1학기', SECOND: '2학기' };
 
 export default function Course() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -11,6 +34,81 @@ export default function Course() {
   const [loading, setLoading] = useState(true);
   const fileInputRef = useRef(null);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+  const [activeSemester, setActiveSemester] = useState('FIRST');
+  const [selectedCourseId, setSelectedCourseId] = useState(null);
+  const [semesterMap, setSemesterMap] = useState({});
+  const [sectionCount, setSectionCount] = useState({});
+  const [creatingSections, setCreatingSections] = useState(false);
+  const [majorMap, setMajorMap] = useState({});
+  const tableRef = useRef(null);
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [registerBusy, setRegisterBusy] = useState(false);
+  const [registerError, setRegisterError] = useState('');
+  const [registerCurriculums, setRegisterCurriculums] = useState([]);
+  const [createdMaster, setCreatedMaster] = useState(null);
+  const [courseForm, setCourseForm] = useState({
+    course_code: '',
+    course_name: '',
+    course_en_name: '',
+    credit: '3',
+    lecture: '3',
+    practice: '0',
+    course_type: 'UNDERGRADUATE',
+    is_core: false,
+    curriculum_id: '',
+    course_category: 'MAJOR_ELECTIVE',
+  });
+
+  useLayoutEffect(() => {
+    const table = tableRef.current;
+    if (!table) return;
+
+    let active = true;
+    let width = table.getBoundingClientRect().width;
+
+    const updateRowHeight = () => {
+      if (!active) return;
+
+      table.style.setProperty('--course-row-height', 'auto');
+
+      const rows = Array.from(table.querySelectorAll('tbody tr'));
+      const maxHeight = Math.ceil(
+        Math.max(0, ...rows.map((row) => row.getBoundingClientRect().height)),
+      );
+
+      if (maxHeight > 0) {
+        table.style.setProperty('--course-row-height', maxHeight + 'px');
+      }
+    };
+
+    updateRowHeight();
+
+    const observer = new ResizeObserver(() => {
+      const nextWidth = table.getBoundingClientRect().width;
+
+      if (nextWidth !== width) {
+        width = nextWidth;
+        updateRowHeight();
+      }
+    });
+
+    observer.observe(table);
+    document.fonts.ready.then(updateRowHeight);
+
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [
+    loading,
+    courseList,
+    semesterMap,
+    sectionCount,
+    majorMap,
+    activeSemester,
+    searchTerm,
+    sortConfig,
+  ]);
 
   const handleSort = (key) => {
     setSortConfig((prev) => ({key, direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'}));
@@ -19,8 +117,32 @@ export default function Course() {
   useEffect(() => {
     const fetchCourses = async () => {
         try {
-                const response = await axios.get('/api/master-courses');
-                setCourseList(response.data);
+                const [courseRes, ccRes, sectionRes] = await Promise.all([
+                    axios.get('/api/master-courses'),
+                    axios.get('/api/course-curriculums'),
+                    axios.get('/api/courses'),
+                ]);
+                const map = {};
+                const majors = {};
+                ccRes.data.forEach((cc) => {
+                    const id = cc.master_course_id?.id;
+                    const curriculum = cc.curriculum;
+                    if (id == null || !curriculum?.semester) return;
+                    const key = `${offeredYear(curriculum)}-${curriculum.semester.semester_}`;
+                    map[id] ||= [];
+                    if (!map[id].includes(key)) map[id].push(key);
+                    const majorName = curriculum.major?.major_name;
+                    if (!majorName) return;
+                    majors[id] ||= {};
+                    majors[id][key] ||= [];
+                    if (!majors[id][key].some((m) => m.name === majorName)) {
+                        majors[id][key].push({ name: majorName, category: cc.course_category, grade: curriculum.grade, ccId: cc.id });
+                    }
+                });
+                setCourseList(courseRes.data);
+                setSemesterMap(map);
+                setSectionCount(countSections(sectionRes.data));
+                setMajorMap(majors);
             } catch (error) {
                 console.error('Error fetching courses:', error);
             } finally {
@@ -31,14 +153,86 @@ export default function Course() {
     }, []);
 
 
+    const tabKey = `${SELECTED_YEAR}-${activeSemester}`;
+
+    const handleCreateMinimumSections = async () => {
+        const targets = courseList.filter((course) => semesterMap[course.id]?.includes(tabKey) && !sectionCount[course.id]?.[tabKey]);
+        if (targets.length === 0) {
+            alert(`${SELECTED_YEAR}년 ${SEMESTER_LABEL[activeSemester]} 개설 과목은 모두 분반이 있습니다.`);
+            return;
+        }
+        if (!window.confirm(`${SELECTED_YEAR}년 ${SEMESTER_LABEL[activeSemester]}에 분반이 없는 ${targets.length}개 과목에 1분반을 만들까요?`)) return;
+
+        setCreatingSections(true);
+        const results = await Promise.allSettled(targets.map((course) => {
+            const entries = [...(majorMap[course.id]?.[tabKey] || [])]
+                .sort((x, y) => (x.category === 'MAJOR_REQUIRED' ? 0 : 1) - (y.category === 'MAJOR_REQUIRED' ? 0 : 1) || x.grade - y.grade);
+            return axios.post('/api/courses', {
+                course_curriculum_id: entries[0].ccId,
+                course_description: null,
+                language: 'KOREAN',
+                section_number: 1,
+                capacity: course.lecture > course.practice ? 60 : 70,
+                participant: 0,
+            });
+        }));
+        const failed = results.filter((result) => result.status === 'rejected').length;
+
+        try {
+            const refreshed = await axios.get('/api/courses');
+            setSectionCount(countSections(refreshed.data));
+        } catch (error) {
+            console.error('Error refreshing sections:', error);
+        }
+        setCreatingSections(false);
+        alert(`분반 생성 ${targets.length - failed}건` + (failed ? `, 실패 ${failed}건` : ''));
+    };
+
     const filteredCourses = courseList.filter(
-        (course) => course.name?.toLowerCase().includes(searchTerm.toLowerCase()) || course.course_code?.toLowerCase().includes(searchTerm.toLowerCase()));
+        (course) =>
+            semesterMap[course.id]?.includes(tabKey) &&
+            (course.course_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||course.course_code?.toLowerCase().includes(searchTerm.toLowerCase())));
+
+    const majorEntries = (course) => [...(majorMap[course.id]?.[tabKey] || [])].sort((x, y) => x.grade - y.grade || x.name.localeCompare(y.name, 'ko'));
+    const majorText = (course) => {
+        const names = majorEntries(course).map((m) => m.name);
+        return names.length > 1 ? `${names[0]} 외 ${names.length - 1}` : names[0] || '';
+    };
+    
+    const categoryText = (course) => [...new Set(majorEntries(course).map((m) => m.category))]
+        .sort((x, y) => CATEGORY_ORDER.indexOf(x) - CATEGORY_ORDER.indexOf(y))
+        .map((c) => CATEGORY_LABEL[c] || c)
+        .join(', ');
+
+    const categoryRank = (course) => {
+        const ranks = majorEntries(course).map((m) => CATEGORY_ORDER.indexOf(m.category));
+        return ranks.length ? Math.min(...ranks) : CATEGORY_ORDER.length;
+    };
+
+    const gradeText = (course) => [...new Set(majorEntries(course).map((m) => m.grade))].join(', ');
+    const minGrade = (course) => {
+        const grades = majorEntries(course).map((m) => m.grade);
+        return grades.length ? Math.min(...grades) : 99;
+    };
+
+    const selectedCourse = courseList.find((c) => c.id === selectedCourseId);
 
     const sortedCourses = [...filteredCourses].sort((a, b) => {
-        if (!sortConfig.key) return 0;
+        if (!sortConfig.key) {
+            return minGrade(a) - minGrade(b) ||
+                (a.course_name || '').localeCompare(b.course_name || '', 'ko') ||
+                categoryRank(a) - categoryRank(b);
+        }
 
-        const aValue = a[sortConfig.key] ?? '';
-        const bValue = b[sortConfig.key] ?? '';
+        const sortValue = (course) => {
+            if (sortConfig.key === 'section') return sectionCount[course.id]?.[tabKey] || 0;
+            if (sortConfig.key === 'major') return majorEntries(course).map((m) => m.name).join(', ');
+            if (sortConfig.key === 'category') return categoryRank(course);
+            if (sortConfig.key === 'grade') return minGrade(course);
+            return course[sortConfig.key] ?? '';
+        };
+        const aValue = sortValue(a);
+        const bValue = sortValue(b);
 
         if (typeof aValue === 'boolean')
             return sortConfig.direction === 'asc' ? (aValue === bValue ? 0 : aValue ? -1 : 1) : (aValue === bValue ? 0 : aValue ? 1 : -1);
@@ -52,6 +246,7 @@ export default function Course() {
             {
                 '과목코드': '예시 과목코드',
                 '과목명': '예시 과목명',
+                '영문과목명':'예시 영문과목명',
                 '학점': '예시 학점',
                 '이론': '예시 이론',
                 '실습': '예시 실습',
@@ -90,10 +285,12 @@ export default function Course() {
                     !(
                         row['과목코드'] === '예시 과목코드' && 
                         row['과목명'] === '예시 과목명' && 
+                        row['영문과목명'] === '예시 영문과목명' &&
                         row['학점'] === '예시 학점' && 
                         row['이론'] === '예시 이론' && 
                         row['실습'] === '예시 실습' && 
-                        row['대학/대학원'] === '대학 or 대학원'
+                        row['학부/대학원'] === '학부 or 대학원' &&
+                        row['is_core'] === 'Y or '
                     )
                 );
                 if (jsonData.length === 0) {
@@ -125,18 +322,17 @@ export default function Course() {
                     }
 
                 const trans = jsonData.map((row) => {
-                    const rawType = row['대학/대학원'] || '';
+                    const rawType = row['학부/대학원'] || '';
                     const courseType = rawType.includes('대학원') ? 'GRADUATE' : 'UNDERGRADUATE';
                     const isCoreValue = String(row['is_core'] || '').trim().toUpperCase() === 'Y';
 
                     return axios.post('/api/master-courses', {
-                        course_code: (row['과목코드'] || ''),
-                        name: (row['과목명'] || ''),
-                        credit: (row['학점']) || 0,
-                        lecture: (row['이론']) || 0,
-                        practice: (row['실습']) || 0,
-                        major: (row['전공'] || ''),
-                        semester: (row['학기'] || ''),
+                        course_name: String(row['과목명'] || ''),
+                        course_en_name: String(row['과목영문명'] || ''),
+                        credit: Number(row['학점']) || 0,
+                        lecture: Number(row['이론']) || 0,
+                        practice: Number(row['실습']) || 0,
+                        course_status: 'ACTIVE',
                         course_type: courseType,
                         is_core: isCoreValue,
                     })
@@ -168,6 +364,174 @@ export default function Course() {
             return <div className="Container">로딩 중...</div>;
         }
 
+    const openCourseRegister = async () => {
+    setSelectedCourseId(null);
+    setRegisterOpen(true);
+    setRegisterError('');
+    setRegisterBusy(true);
+
+    try {
+      const { data } = await axios.get('/api/curriculums');
+      setRegisterCurriculums(data);
+    } catch (error) {
+      setRegisterError(
+        '교육과정 조회 실패: ' +
+        (error.response?.data?.message || error.message),
+      );
+    } finally {
+      setRegisterBusy(false);
+    }
+  };
+
+  const changeCourseForm = (event) => {
+    const { name, value, type, checked } = event.target;
+
+    setCourseForm((previous) => ({
+      ...previous,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
+  };
+
+  const submitCourseRegister = async (event) => {
+    event.preventDefault();
+    if (registerBusy) return;
+
+    const curriculum = registerCurriculums.find(
+      (item) => item.id === Number(courseForm.curriculum_id),
+    );
+
+    if (
+      !curriculum ||
+      offeredYear(curriculum) !== SELECTED_YEAR ||
+      curriculum.semester.semester_ !== activeSemester
+    ) {
+      setRegisterError('현재 학기에 해당하는 교육과정을 선택해주세요.');
+      return;
+    }
+
+    const credit = Number(courseForm.credit);
+    const lecture = Number(courseForm.lecture);
+    const practice = Number(courseForm.practice);
+
+    if (
+      [credit, lecture, practice].some(
+        (value) => !Number.isInteger(value) || value < 0 || value > 2147483647,
+      )
+    ) {
+      setRegisterError('학점, 이론, 실습은 0 이상의 정수로 입력해주세요.');
+      return;
+    }
+
+    if (!courseForm.course_code.trim() || !courseForm.course_name.trim()) {
+      setRegisterError('과목코드와 과목명을 입력해주세요.');
+      return;
+    }
+
+    setRegisterBusy(true);
+    setRegisterError('');
+
+    try {
+      let master = createdMaster;
+
+      if (!master) {
+        const { data } = await axios.post('/api/master-courses', {
+          course_code: courseForm.course_code.trim(),
+          course_name: courseForm.course_name.trim(),
+          course_en_name: courseForm.course_en_name.trim(),
+          credit,
+          lecture,
+          practice,
+          course_type: courseForm.course_type,
+          is_core: courseForm.is_core,
+          course_status: 'ACTIVE',
+        });
+
+        master = data;
+        setCreatedMaster(data);
+        setCourseList((previous) => [...previous, data]);
+      }
+
+      let connection;
+
+      try {
+        const { data } = await axios.post('/api/course-curriculums', {
+          master_course_id: master.id,
+          curriculum_id: curriculum.id,
+          course_category: courseForm.course_category,
+        });
+        connection = data;
+      } catch (error) {
+        if (error.response?.status !== 409) throw error;
+
+        const { data } = await axios.get('/api/course-curriculums', {
+          params: {
+            master_course_id: master.id,
+            curriculum_id: curriculum.id,
+          },
+        });
+
+        connection = data.find(
+          (item) =>
+            item.master_course_id.id === master.id &&
+            item.curriculum.id === curriculum.id,
+        );
+
+        if (!connection) throw error;
+      }
+
+      const key = SELECTED_YEAR + '-' + activeSemester;
+
+      setSemesterMap((previous) => ({
+        ...previous,
+        [master.id]: [...new Set([...(previous[master.id] || []), key])],
+      }));
+
+      setMajorMap((previous) => {
+        const entries = previous[master.id]?.[key] || [];
+
+        return {
+          ...previous,
+          [master.id]: {
+            ...previous[master.id],
+            [key]: [
+              ...entries.filter((item) => item.ccId !== connection.id),
+              {
+                name: curriculum.major.major_name,
+                grade: curriculum.grade,
+                category: connection.course_category,
+                ccId: connection.id,
+              },
+            ],
+          },
+        };
+      });
+
+      setRegisterOpen(false);
+      setCreatedMaster(null);
+      setCourseForm({
+        course_code: '',
+        course_name: '',
+        course_en_name: '',
+        credit: '3',
+        lecture: '3',
+        practice: '0',
+        course_type: 'UNDERGRADUATE',
+        is_core: false,
+        curriculum_id: '',
+        course_category: 'MAJOR_ELECTIVE',
+      });
+
+      alert('과목을 등록했습니다. 분반은 최소 1분반 생성 버튼으로 추가해주세요.');
+    } catch (error) {
+      setRegisterError(
+        '등록 실패: ' +
+        (error.response?.data?.message || error.message),
+      );
+    } finally {
+      setRegisterBusy(false);
+    }
+  }
+
     return (
         <div className="Container">
             <input type="file" ref={fileInputRef} style={{ display: 'none' }} onChange={handleFileChange} accept=".xlsx, .xls" />
@@ -186,7 +550,7 @@ export default function Course() {
                         <span className="btn_icon">+</span>
                         과목 다중 등록
                     </button>
-                    <button className="btn">
+                    <button type="button" className="btn" onClick={openCourseRegister}>
                         <span className="btn_icon">+</span>
                         과목 등록
                     </button>
@@ -199,58 +563,279 @@ export default function Course() {
                     type="text" className="search_input" placeholder="검색어를 입력해주세요." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
             </div>
 
+            <div className="tab_row">
+                <div className="semester_tabs" role="tablist" aria-label="학기">
+                    {SEMESTER_TABS.map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            role="tab"
+                            aria-selected={activeSemester === key}
+                            className={`semester_tab ${activeSemester === key ? 'active' : ''}`}
+                            onClick={() => setActiveSemester(key)}>
+                            {label}
+                        </button>
+                    ))}
+                </div>
+                <button type="button" className="section_btn" onClick={handleCreateMinimumSections} disabled={creatingSections}>
+                    {creatingSections ? '분반 생성 중…' : '+ 최소 1분반 생성'}
+                </button>
+            </div>
+
             <div className="table_container">
-                <table className="course_table">
+                <table ref={tableRef} className="course_table master-course-table">
                 <thead>
                     <tr>
                         <th style={{ width: "5%" }}>#</th>
-                        <th style={{ width: "17%", cursor: "pointer" }} onClick={() => handleSort('name')}>
-                            과목명 {sortConfig.key === 'name' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
+                        <th style={{ width: "14%", cursor: "pointer" }} onClick={() => handleSort('course_name')}>
+                            과목명 {sortConfig.key === 'course_name' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
                         <th style={{ width: "10%", cursor: "pointer" }} onClick={() => handleSort('course_code')}>
                             과목코드 {sortConfig.key === 'course_code' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
-                        <th style={{ width: "10%", cursor: "pointer" }} onClick={() => handleSort('major')}>
+                        <th style={{ width: "8%", cursor: "pointer" }} onClick={() => handleSort('grade')}>
+                            학년 {sortConfig.key === 'grade' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
+                        </th>
+                        <th style={{ width: "20%", cursor: "pointer" }} onClick={() => handleSort('major')}>
                             전공 {sortConfig.key === 'major' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
                         <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('semester')}>
                             학기 {sortConfig.key === 'semester' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
-                        <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('credit')}>
+                        <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('section')}>
+                            분반 {sortConfig.key === 'section' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
+                        </th>
+                        <th style={{ width: "8%", cursor: "pointer" }} onClick={() => handleSort('credit')}>
                             학점 {sortConfig.key === 'credit' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
-                        <th style={{width: "5%", cursor: "pointer"}} onClick={() => handleSort('lecture')}>
-                            이론 {sortConfig.key === 'lecture' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
-                        </th>
-                        <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('practice')}>
-                            실습 {sortConfig.key === 'practice' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
-                        </th>
-                        <th style={{ width: "10%", cursor: "pointer" }} onClick={() => handleSort('course_type')}>
+                        <th style={{ width: "10%", cursor: "pointer", whiteSpace: "nowrap" }} onClick={() => handleSort('course_type')}>
                             학부/대학원 {sortConfig.key === 'course_type' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
-                        <th style={{ width: "7%", cursor: "pointer" }} onClick={() => handleSort('is_core')}>
-                            코어 과목 {sortConfig.key === 'is_core' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
+                        <th style={{ width: "10%", cursor: "pointer" }} onClick={() => handleSort('category')}>
+                            교과구분 {sortConfig.key === 'category' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
                     </tr>
                 </thead>
                 <tbody>
                     {sortedCourses.map((course, index) => (
-                        <tr key={course.id || index}>
+                        <tr
+                            key={course.id || index}
+                            className={`clickable_row ${selectedCourseId === course.id ? 'selected' : ''}`}
+                            onClick={() => setSelectedCourseId(course.id)}
+                            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedCourseId(course.id); } }}
+                            tabIndex={0}
+                        >
                             <td className="col_id">{String(index + 1).padStart(3, '0')}</td>
-                            <td className="col_name">{course.name}</td>
+                            <td className="col_name">{course.course_name}</td>
                             <td className="bcourse_code">{course.course_code || '-'}</td>
-                            <td>{course.curriculum?.major?.name || '-'}</td>
-                            <td>{course.curriculum?.semester?.name || (course.semester ? `${course.semester}학기` : '-')}</td>
-                            <td>{course.credit ?? 0}</td>
-                            <td>{course.lecture ?? 0}</td>
-                            <td>{course.practice ?? 0}</td>
+                            <td>{gradeText(course) || '-'}</td>
+                            <td className="major_cell">{majorText(course) || '-'}</td>
+                            <td className="semester_cell">{['FIRST', 'SECOND'].filter((s) => semesterMap[course.id]?.includes(`${SELECTED_YEAR}-${s}`)).map((s) => SEMESTER_LABEL[s]).join('\n') || '-'}</td>
+                            <td className={sectionCount[course.id]?.[tabKey] ? '' : 'no_section'}>{sectionCount[course.id]?.[tabKey] || 0}</td>
+                            <td>{`${course.credit ?? 0}-${course.lecture ?? 0}-${course.practice ?? 0}`}</td>
                             <td>{course.course_type === 'GRADUATE' ? '대학원' : course.course_type === 'UNDERGRADUATE' ? '대학' : '-'}</td>
-                            <td style={{color: 'green'}}>{course.is_core ? '✔' : ' '}</td>
+                            <td className="major_cell">{categoryText(course) || '-'}</td>
                         </tr>
                     ))}
                 </tbody>
                 </table>
             </div>
+
+            {selectedCourse && <div className="panel_overlay" onClick={() => setSelectedCourseId(null)} />}
+            <aside className={`side_panel ${selectedCourse ? 'open' : ''}`} aria-hidden={!selectedCourse}>
+                {selectedCourse && (
+                    <>
+                        <div className="panel_header">
+                            <div>
+                                <h2>{selectedCourse.course_name}</h2>
+                                <p className="panel_subtitle">
+                                    {selectedCourse.course_code} · {selectedCourse.credit}-{selectedCourse.lecture}-{selectedCourse.practice}
+                                </p>
+                                <p className="panel_subtitle">
+                                    {SELECTED_YEAR}년 {SEMESTER_LABEL[activeSemester]} · 분반 {sectionCount[selectedCourse.id]?.[tabKey] || 0}개
+                                </p>
+                            </div>
+                            <button type="button" className="panel_close" onClick={() => setSelectedCourseId(null)} aria-label="닫기">×</button>
+                        </div>
+                        <table className="detail_table">
+                            <thead>
+                                <tr>
+                                    <th>전공</th>
+                                    <th>학년</th>
+                                    <th>교과구분</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {majorEntries(selectedCourse).map((m) => (
+                                    <tr key={m.name}>
+                                        <td>{m.name}</td>
+                                        <td>{m.grade}</td>
+                                        <td className={m.category === 'MAJOR_REQUIRED' ? 'required_cell' : ''}>{CATEGORY_LABEL[m.category] || m.category}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </>
+                )}
+            </aside>
+
+                        {registerOpen && (
+              <>
+                <div
+                  className="registration-overlay"
+                  onClick={() => {
+                    if (!registerBusy) setRegisterOpen(false);
+                  }}
+                />
+
+                <aside
+                  className="registration-panel"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-labelledby="course-register-title"
+                >
+                  <div className="registration-header">
+                    <h2 id="course-register-title">과목 등록</h2>
+                    <button
+                      type="button"
+                      className="registration-close"
+                      onClick={() => setRegisterOpen(false)}
+                      disabled={registerBusy}
+                      aria-label="닫기"
+                    >
+                      ×
+                    </button>
+                  </div>
+
+                  <form className="registration-form" onSubmit={submitCourseRegister}>
+                    <fieldset disabled={registerBusy || createdMaster !== null}>
+                      <label>
+                        과목코드
+                        <input
+                          name="course_code"
+                          value={courseForm.course_code}
+                          onChange={changeCourseForm}
+                          required
+                        />
+                      </label>
+
+                      <label>
+                        과목명
+                        <input
+                          name="course_name"
+                          value={courseForm.course_name}
+                          onChange={changeCourseForm}
+                          required
+                        />
+                      </label>
+
+                      <label>
+                        영문 과목명
+                        <input
+                          name="course_en_name"
+                          value={courseForm.course_en_name}
+                          onChange={changeCourseForm}
+                        />
+                      </label>
+
+                      <div className="registration-numbers">
+                        {[
+                          ['credit', '학점'],
+                          ['lecture', '이론'],
+                          ['practice', '실습'],
+                        ].map(([name, label]) => (
+                          <label key={name}>
+                            {label}
+                            <input
+                              type="number"
+                              name={name}
+                              min="0"
+                              max="2147483647"
+                              step="1"
+                              value={courseForm[name]}
+                              onChange={changeCourseForm}
+                              required
+                            />
+                          </label>
+                        ))}
+                      </div>
+
+                      <label>
+                        학부 / 대학원
+                        <select
+                          name="course_type"
+                          value={courseForm.course_type}
+                          onChange={changeCourseForm}>
+                          <option value="UNDERGRADUATE">학부</option>
+                          <option value="GRADUATE">대학원</option>
+                        </select>
+                      </label>
+
+                      <label className="registration-checkbox">
+                        <input
+                          type="checkbox"
+                          name="is_core"
+                          checked={courseForm.is_core}
+                          onChange={changeCourseForm}
+                        />
+                        코어 과목
+                      </label>
+                    </fieldset>
+
+                    {createdMaster && (
+                      <p>과목 정보는 저장됐습니다. 교육과정 연결을 완료해주세요.</p>
+                    )}
+
+                    <fieldset disabled={registerBusy}>
+                      <label>
+                        교육과정
+                        <select
+                          name="curriculum_id"
+                          value={courseForm.curriculum_id}
+                          onChange={changeCourseForm}
+                          required
+                        >
+                          <option value="">교육과정 선택</option>
+                          {registerCurriculums
+                            .filter(
+                              (item) =>
+                                offeredYear(item) === SELECTED_YEAR &&
+                                item.semester.semester_ === activeSemester,
+                            )
+                            .map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.semester.year}년 교육과정 /{' '}
+                                {item.major.major_name} / {item.grade}학년
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+
+                      <label>
+                        이수구분
+                        <select
+                          name="course_category"
+                          value={courseForm.course_category}
+                          onChange={changeCourseForm}
+                        >
+                          <option value="MAJOR_REQUIRED">전공필수</option>
+                          <option value="MAJOR_ELECTIVE">전공선택</option>
+                          <option value="GENERAL_ELECTIVE">교양</option>
+                          <option value="FREE_ELECTIVE">자유선택</option>
+                          <option value="TEACHER_EDUCATION">교직</option>
+                        </select>
+                      </label>
+                    </fieldset>
+
+                    {registerError && <p role="alert">{registerError}</p>}
+
+                    <button type="submit" className="btn" disabled={registerBusy}>
+                      {registerBusy ? '처리 중…' : createdMaster ? '교육과정 연결' : '등록'}
+                    </button>
+                  </form>
+                </aside>
+              </>
+            )}
         </div>
     );
 }

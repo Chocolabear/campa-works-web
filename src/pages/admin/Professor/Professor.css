@@ -56,11 +56,10 @@
     color: #a5a5a5;
 }
 
-.col_professor_info{
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+.professor_table td.col_professor_info {
+    display: table-cell;
+    text-align: center;
+    vertical-align: middle;
 }
 
 .col_name{
@@ -88,4 +87,50 @@
 .no_data{
     padding: 40px 0;
     color: #888888;
+}
+.filter_row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 25px 0 10px 0;
+}
+
+.search_container {
+  position: relative;
+  width: 400px;
+}
+
+.search_icon_img {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.search_input {
+  width: 100%;
+  height: 30px;
+  padding: 6px 10px 6px 28px;
+  font-size: 12px;
+  border: 1px solid #b0b0b0;
+  background-color: #f7f6f6;
+  outline: none;
+  box-sizing: border-box;
+}
+
+.search_input:focus {
+  border-color: #555555;
+}
+
+.unsubmitted_toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #555;
+  cursor: pointer;
 }

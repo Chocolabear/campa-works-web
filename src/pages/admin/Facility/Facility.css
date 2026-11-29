@@ -146,3 +146,82 @@
   padding: 40px 0;
   color: #888888;
 }
+.registration-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, .3);
+  z-index: 99;
+}
+
+.registration-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: 420px;
+  background: #fff;
+  box-shadow: -4px 0 12px rgba(0, 0, 0, .1);
+  z-index: 100;
+  padding: 24px;
+  box-sizing: border-box;
+  overflow-y: auto;
+}
+
+.registration-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 20px;
+}
+
+.registration-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.registration-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  cursor: pointer;
+}
+
+.registration-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0 0 20px 0;
+  padding: 0;
+  border: none;
+}
+
+.registration-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #555;
+}
+
+.registration-form input,
+.registration-form textarea {
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.registration-form textarea {
+  resize: vertical;
+}
+
+.registration-form p {
+  margin: 0 0 12px 0;
+  font-size: 13px;
+  color: #d14343;
+}
+
+.registration-form .btn {
+  width: 100%;
+}

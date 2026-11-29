@@ -1,0 +1,346 @@
+.room_timetable_container {
+    padding: 32px 40px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.room_timetable_header h1 {
+    margin: 0;
+    font-size: 24px;
+    font-weight: 700;
+    color: black;
+}
+
+.room_timetable_header p {
+    margin: 3px 0 20px;
+    font-size: 14px;
+    color: #767676;
+}
+
+.semester_tabs {
+    display: flex;
+    gap: 4px;
+    width: fit-content;
+    margin-bottom: 12px;
+    border-bottom: 1px solid #ddd;
+}
+
+.semester_tab {
+    padding: 8px 20px;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    font-size: 14px;
+    color: #888;
+}
+
+.semester_tab.active {
+    color: #222;
+    font-weight: 600;
+    border-bottom-color: #222;
+}
+
+.semester_tabs.floor_group {
+    margin-bottom: 50px;
+}
+
+.room_grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(180px, 1fr));
+    gap: 46px 58px;
+    max-width: 920px;
+    margin: 0 auto;
+}
+
+.room_item {
+    min-width: 0;
+}
+
+.mini_timetable {
+    width: 100%;
+    height: 170px;
+    background: #fff;
+    border: 1px solid var(--border-color);
+    box-sizing: border-box;
+    overflow: hidden;
+    cursor: pointer;
+    transition:
+        transform 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+.mini_timetable:hover {
+    transform: scale(1.4);
+    box-shadow:
+        0 5px 14px rgba(0, 0, 0, 0.12);
+    z-index: 10;
+}
+
+.mini_header {
+    height: 20px;
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    background: #f5f5f5;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.mini_day_title {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    color: #777;
+    border-right: 1px solid var(--border-color);
+    box-sizing: border-box;
+}
+
+.mini_day_title:last-child {
+    border-right: none;
+}
+
+.mini_body {
+    height: calc(100% - 20px);
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    position: relative;
+}
+
+.mini_grid_lines {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-rows: repeat(13, 1fr);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.mini_grid_line {
+    border-bottom: 1px solid #eee;
+}
+
+.mini_day_column {
+    position: relative;
+    border-right: 1px solid var(--border-color);
+    box-sizing: border-box;
+    z-index: 1;
+}
+
+.mini_day_column:last-child {
+    border-right: none;
+}
+
+.mini_course {
+    position: absolute;
+    left: 1px;
+    right: 1px;
+    padding: 2px;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: 1px;
+    pointer-events: none;
+}
+
+.mini_course span {
+    display: block;
+    font-size: 6px;
+    font-weight: 600;
+    color: black;
+    line-height: 1.1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.room_number {
+    margin-top: 5px;
+    text-align: center;
+    font-size: 28px;
+    font-weight: 400;
+    color: black;
+}
+
+@media (max-width: 1000px) {
+    .room_grid {
+        grid-template-columns: repeat(3, minmax(180px, 1fr));
+    }
+}
+
+@media (max-width: 750px) {
+    .room_grid {
+        grid-template-columns: repeat(2, minmax(160px, 1fr));
+    }
+}
+
+.setting_btn {
+    padding: 10px 22px;
+    border: none;
+    background: #222;
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.setting_btn:hover {
+    background: #444;
+}
+.room_timetable_top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+.model_btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    background-color: black;
+    color: #fff;
+    border: 1px solid black;
+    border-radius: 2px;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.model_btn:hover {
+    background-color: #222;
+}
+
+.model_btn:disabled {
+    background-color: #bbb;
+    border-color: #bbb;
+    cursor: not-allowed;
+}
+
+.model_btn.outline {
+    background-color: #fff;
+    color: black;
+}
+
+.model_btn.outline:hover {
+    background-color: #f2f2f2;
+}
+
+.panel_overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, .3);
+    z-index: 99;
+}
+
+.side_panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    height: 100vh;
+    width: 420px;
+    background: #fff;
+    box-shadow: -4px 0 12px rgba(0, 0, 0, .1);
+    transform: translateX(100%);
+    transition: transform .25s ease;
+    z-index: 100;
+    padding: 24px;
+    box-sizing: border-box;
+    overflow-y: auto;
+}
+
+.side_panel.open {
+    transform: translateX(0);
+}
+
+.panel_header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+}
+
+.panel_header h2 {
+    margin: 0;
+    font-size: 18px;
+}
+
+.panel_close {
+    background: none;
+    border: none;
+    font-size: 24px;
+    cursor: pointer;
+}
+
+.panel_section {
+    margin-bottom: 28px;
+}
+
+.panel_section h3 {
+    margin: 0 0 10px 0;
+    font-size: 14px;
+    color: #555;
+}
+
+.slot_row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.slot_row select,
+.slot_row input {
+    padding: 6px 8px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    font-size: 13px;
+}
+
+.slot_remove {
+    background: none;
+    border: none;
+    font-size: 18px;
+    color: #999;
+    cursor: pointer;
+}
+
+.slot_remove:hover {
+    color: #d14343;
+}
+
+.slot_actions {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 12px;
+}
+
+.model_list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.model_list li {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid #eee;
+}
+
+.model_name {
+    display: block;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.model_slots {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    color: #888;
+}
+
+.panel_empty {
+    margin: 0;
+    font-size: 13px;
+    color: #aaa;
+}

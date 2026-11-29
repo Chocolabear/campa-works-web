@@ -83,7 +83,7 @@
 .quickActions
 {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 35px;
   margin-left: 10px;
   margin-bottom: 36px;
@@ -99,6 +99,11 @@
   display: flex;
   flex-direction: column;
   gap: 15px;
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
 }
 
 .quickActionHeader
@@ -192,4 +197,13 @@
 .statusBadge.pending
 {
   color: #71717a;
+}
+
+.quickActionCard:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.quickActionCard:not(:disabled):hover {
+  border-color: #666;
 }

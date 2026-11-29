@@ -1,0 +1,46 @@
+.quickActions.professorQuickActions {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.professorQuickActions .quickActionHeader {
+  color: #111;
+  font-weight: 700;
+}
+
+.professorQuickActions .quickActionDesc {
+  color: #444;
+}
+
+.professorQuickActions .actionIcon {
+  opacity: 1;
+}
+
+.professorQuickActions .quickActionCard {
+  border: 1px solid #888;
+}
+
+.professorQuickActions .quickActionCard {
+  background: #111;
+  border: 1px solid #111;
+  color: #fff;
+  cursor: pointer;
+}
+
+.professorQuickActions .quickActionHeader,
+.professorQuickActions .quickActionDesc {
+  color: #fff;
+}
+
+.professorQuickActions .quickActionHeader {
+  font-weight: 700;
+}
+
+.professorQuickActions .actionIcon {
+  opacity: 1;
+  filter: brightness(0) invert(1);
+}
+
+.professorQuickActions .quickActionCard:not(:disabled):hover {
+  background: #333;
+  border-color: #333;
+}

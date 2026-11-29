@@ -1,10 +1,11 @@
 import './Dashboard.css';
 
-import autoAssignIcon from '../../../assets/icons/assignment.png'; 
 import autoScheduleIcon from '../../../assets/icons/schedule.png'; 
 import checkIcon from '../../../assets/icons/check.png'; 
 import uncheckIcon from '../../../assets/icons/uncheck.png';
 import { useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import axios from 'axios';
 
 const professorlist=
 [
@@ -18,86 +19,239 @@ const professorlist=
 export default function Dashboard() {
 
     const navigate=useNavigate();
+    const [totalProfessors, setTotalProfessors] = useState(null);
+    const [submittedCount, setSubmittedCount] = useState(null);
+    const [assignmentCount, setAssignmentCount] = useState(null);
+    const [courseCount, setCourseCount] = useState(null);
+    const [semesterLabel, setSemesterLabel] = useState('학기 현황');
+    const [statsError, setStatsError] = useState('');
+    const [semesterId, setSemesterId] = useState(null);
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [generationAttempted, setGenerationAttempted] = useState(false);
+    const [generationMessage, setGenerationMessage] = useState('');
+    const [statsVersion, setStatsVersion] = useState(0);
+
+    useEffect(() => {
+        const controller = new AbortController();
+        const options = { signal: controller.signal };
+
+        async function fetchStats() {
+            try {
+                const { data: users } = await axios.get('/api/users', {
+                    params: { role: 'PROFESSOR' },
+                    signal: controller.signal,
+                });
+                if (controller.signal.aborted) return;
+
+                setTotalProfessors(users.length);
+
+                const { data: semesters } = await axios.get('/api/semesters', options);
+                if (controller.signal.aborted) return;
+
+                const active = semesters.filter(
+                    (semester) => semester.semester_status === 'ACTIVE',
+                );
+
+                if (active.length !== 1) {
+                    setStatsError('활성 학기를 하나로 설정해주세요.');
+                    return;
+                }
+
+                const semester = active[0];
+                setSemesterId(semester.id);
+                const semesterNames = {
+                    FIRST: '1학기',
+                    SUMMER: '여름학기',
+                    SECOND: '2학기',
+                    WINTER: '겨울학기',
+                };
+
+                setSemesterLabel(
+                    semester.year + '학년도 ' +
+                    semesterNames[semester.semester_] + ' 현황',
+                );
+
+                const results = await Promise.allSettled([
+                    axios.get('/api/course-preferences', options),
+                    axios.get('/api/course-assignments', options),
+                    axios.get('/api/courses', options),
+                ]);
+                if (controller.signal.aborted) return;
+
+                const [preferencesResult, assignmentsResult, coursesResult] = results;
+                const failed = [];
+
+                if (preferencesResult.status === 'fulfilled') {
+                    const professorUserIds = new Set(users.map((user) => user.id));
+
+                    const submittedUserIds = new Set(
+                        preferencesResult.value.data
+                            .filter(
+                                (row) =>
+                                    row.course.course_curriculum.curriculum
+                                        .semester.id === semester.id &&
+                                    professorUserIds.has(row.professor.user.id),
+                            )
+                            .map((row) => row.professor.user.id),
+                    );
+
+                    setSubmittedCount(submittedUserIds.size);
+                } else {
+                    failed.push('선호도 제출');
+                }
+
+                if (
+                    assignmentsResult.status === 'fulfilled' &&
+                    coursesResult.status === 'fulfilled'
+                ) {
+                    const courses = coursesResult.value.data.filter(
+                        (course) =>
+                            course.course_curriculum.curriculum.semester.id ===
+                            semester.id,
+                    );
+                    const courseIds = new Set(courses.map((course) => course.id));
+                    const assignedCourseIds = new Set(
+                        assignmentsResult.value.data
+                            .filter((row) => courseIds.has(row.course.id))
+                            .map((row) => row.course.id),
+                    );
+
+                    setCourseCount(courseIds.size);
+                    setAssignmentCount(assignedCourseIds.size);
+                } else {
+                    failed.push('배정 현황');
+                }
+
+                if (failed.length > 0) {
+                    setStatsError(failed.join(', ') + ' 조회에 실패했습니다.');
+                }
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    setStatsError(
+                        '통계 조회 실패: ' +
+                        (error.response?.data?.message || error.message),
+                    );
+                }
+            }
+        }
+        fetchStats();
+        return () => controller.abort();
+    }, [statsVersion]);
+
     const handleNameClick = (professorId) => {
         navigate(`/dashboard/${professorId}`);
+    };
+
+    const handleGenerate = async () => {
+        if (!semesterId || isGenerating || generationAttempted) return;
+
+        const confirmed = window.confirm(
+            semesterLabel + '\n과목 개설, 교수 배정, 시간표 생성을 실행할까요?',
+        );
+        if (!confirmed) return;
+
+        setIsGenerating(true);
+        setGenerationAttempted(true);
+        setGenerationMessage('');
+
+        try {
+            await axios.post('/api/timetables/auto/' + semesterId);
+
+            setGenerationMessage('과목 배정 및 시간표 생성을 완료했습니다.');
+        } catch (error) {
+            const body = error.response?.data;
+            const message = typeof body === 'string'
+                ? body
+                : body?.message || error.message;
+
+            setGenerationMessage(
+                '생성 요청 실패: ' + message +
+                '\n일부 데이터가 저장됐을 수 있으니 결과를 확인해주세요.',
+            );
+        } finally {
+            setIsGenerating(false);
+            setStatsVersion((version) => version + 1);
+        }
     };
 
     return (
         <div className="dashboardContainer">
             <header className="dashboardHeader">
                 <h1 className="dashboardTitle">대시보드</h1>
-                <p className="dashboardSubtitle">2025-2026학년도 2학기 현황</p>
+                <p className="dashboardSubtitle">{semesterLabel}</p>
             </header>
 
-        <div className="statCardsGrid">
+            {statsError && <p role="alert">{statsError}</p>}
+
+                <div className="statCardsGrid">
             <div className="statCard">
                 <span className="statTitle">전체 교수</span>
-                <div className="statValue">6<span className="statUnit">명</span></div>
+                <div className="statValue">
+                    {totalProfessors ?? '—'}
+                    <span className="statUnit">명</span>
+                </div>
             </div>
 
             <div className="statCard">
                 <span className="statTitle">선호도 제출</span>
-                <div className="statValue">5/6<span className="statUnit">명</span></div>
+                <div className="statValue">
+                    {submittedCount === null || totalProfessors === null
+                        ? '—'
+                        : submittedCount + '/' + totalProfessors}
+                    <span className="statUnit">명</span>
+                </div>
             </div>
 
             <div className="statCard">
                 <span className="statTitle">배정 현황</span>
-                <div className="statValue">미진행</div>
+                <div className="statValue">
+                    {assignmentCount === null || courseCount === null
+                        ? '—'
+                        : assignmentCount + '/' + courseCount}
+                    <span className="statUnit">과목</span>
+                </div>
             </div>
 
             <div className="statCard">
                 <span className="statTitle">검토중 출장</span>
-                <div className="statValue">2<span className="statUnit">건</span></div>
+                <div className="statValue">미구현</div>
             </div>
         </div>
 
         <div className="sectionLabel">빠른 실행</div>
         <div className="quickActions">
-            <div className="quickActionCard">
-                <div className="quickActionHeader">
-                    <img src={autoAssignIcon} alt="과목 자동 배정 아이콘" className="actionIcon" />
-                    <span>과목 자동 배정</span>
-                </div>
-                <div className="quickActionDesc">
-                    5/6명 제출 완료 - 전원 제출 후 실행 가능
-                </div>
-            </div>
-
-            <div className="quickActionCard">
-                <div className="quickActionHeader">
-                    <img src={autoScheduleIcon} alt="시간표 자동 생성 아이콘" className="actionIcon" />
-                    <span>시간표 자동 생성</span>
-                </div>
-                <div className="quickActionDesc">
-                    과목 배정 완료 후 실행 가능합니다.
-                </div>
-            </div>
+            <button
+                type="button"
+                className="quickActionCard"
+                onClick={handleGenerate}
+                disabled={!semesterId || isGenerating || generationAttempted}
+                aria-busy={isGenerating}
+            >
+                <span className="quickActionHeader">
+                    <img
+                        src={autoScheduleIcon}
+                        alt=""
+                        className="actionIcon"
+                    />
+                    <span>
+                        {isGenerating
+                            ? '생성 중…'
+                            : generationAttempted
+                                ? '실행 요청됨'
+                                : '과목 배정 및 시간표 생성'}
+                    </span>
+                </span>
+                <span className="quickActionDesc">
+                    과목 개설부터 교수 배정, 시간표 생성까지 자동으로 실행합니다.
+                </span>
+            </button>
         </div>
 
-        <div className="sectionLabel">선호도 제출 현황</div>
-        <div className="statusListContainer">
-         {professorlist.map((prof) => (
-            <div key={prof.id} className="statusItem">
-                <div className="userInfo">
-                    <span className="userName" onClick={()=>handleNameClick(prof.id)} style={{cursor:'pointer'}}>{prof.name}</span>
-                    <span className="userRole">{prof.role}</span>
-                </div>
-
-                {prof.isSubmitted ?
-                (
-                    <div className="statusBadge submitted">
-                        <img src={checkIcon} alt="제출 완료" className="statusIcon" />
-                        <span>제출 완료</span>
-                    </div>
-                ) : (
-                    <div className="statusBadge pending">
-                        <img src={uncheckIcon} alt="미제출" className="statusIcon" />
-                        <span>미제출</span>
-                    </div>
-                    )}
-                </div>
-            ))}
-        </div>
+        {generationMessage && (
+            <p role="status" style={{ whiteSpace: 'pre-line' }}>
+                {generationMessage}
+            </p>
+        )}
     </div>
   );
 } 

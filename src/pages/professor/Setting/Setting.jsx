@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom'
 import axios from 'axios';
 import './Setting.css';
 
@@ -13,7 +12,9 @@ export default function Setting() {
   const [position, setPosition] = useState('PROFESSOR');
   const [isEdit, setIsEdit] = useState(false);
   const [initialData, setInitialData] = useState(null);
-  const [quotas, setQuotas] = useState([]);
+  const [quotaYear, setQuotaYear] = useState(null);
+  const [semesterIds, setSemesterIds] = useState({});
+  const [quotaRecords, setQuotaRecords] = useState({});
   const [firstQuota, setFirstQuota] = useState('');
   const [secondQuota, setSecondQuota] = useState('');
 
@@ -24,24 +25,35 @@ export default function Setting() {
       try
       {
         const Profres = await axios.get('/api/professors/'+professorId);
-        const Quotares = await axios.get('/api/professor-quotas?professor_id='+professorId);
         const data = Profres.data;
-        const quotasData = Quotares.data;
 
         setName(data.user?.username||'');
         setEmail(data.user?.email||'');
-        setPassword(data.password||'');
+        setInitialData(data);
+        setPassword('');
         setOffice(data.office||'');
         setResearch(data.research_field||'');
         setTel(data.tel||'');
-        setQuotas(quotasData);
-        const Q1 = quotasData.find((q) => q.semester?.id === 1)?.quota_value ?? 0;
-        const Q2 = quotasData.find((q) => q.semester?.id === 2)?.quota_value ?? 0;
-
-        setFirstQuota(Q1);
-        setSecondQuota(Q2);
-
         if(data.position) setPosition(data.position);
+
+        const Semres = await axios.get('/api/semesters');
+        const Quotares = await axios.get('/api/professor-quotas');
+        const active = Semres.data.find((s) => s.semester_status === 'ACTIVE');
+
+        if(active)
+        {
+          const first = Semres.data.find((s) => s.year === active.year && s.semester_ === 'FIRST');
+          const second = Semres.data.find((s) => s.year === active.year && s.semester_ === 'SECOND');
+          const myQuotas = Quotares.data.filter((q) => q.professor.id === Number(professorId));
+          const firstRow = myQuotas.find((q) => q.semester.id === first?.id) || null;
+          const secondRow = myQuotas.find((q) => q.semester.id === second?.id) || null;
+
+          setQuotaYear(active.year);
+          setSemesterIds({ FIRST: first?.id, SECOND: second?.id });
+          setQuotaRecords({ FIRST: firstRow, SECOND: secondRow });
+          setFirstQuota(firstRow ? String(firstRow.quota_value) : '');
+          setSecondQuota(secondRow ? String(secondRow.quota_value) : '');
+        }
       }
 
       catch (error)
@@ -69,28 +81,57 @@ export default function Setting() {
           office,
           research_field: research,
           tel,
-          position,
-          ...(password && {password})
+          position
         });
 
-      const firstQuotaData = quotas.find((q) => q.semester?.id === 1);
-      const secondQuotaData = quotas.find((q) => q.semester?.id === 2);
+      if(password)
+      {
+        await axios.patch('/api/users/'+initialData.user.id,{password});
+      }
 
-      await axios.patch('/api/professor-quotas/'+firstQuotaData?.id, 
+      const newRecords = { ...quotaRecords };
+
+      for (const [key, value] of [['FIRST', firstQuota], ['SECOND', secondQuota]])
+      {
+        if(value === '') continue;
+
+        const quotaValue = Number(value);
+
+        if(!Number.isInteger(quotaValue) || quotaValue < 0)
         {
-          quota_value: firstQuota,
-        });
+          alert('담당 시수는 0 이상의 정수로 입력해주세요.');
+          return;
+        }
 
-      await axios.patch('/api/professor-quotas/'+secondQuotaData?.id,
+        const existing = quotaRecords[key];
+
+        if(existing)
         {
-          quota_value: secondQuota,
-        });
+          const Quotares = await axios.patch('/api/professor-quotas/'+existing.id,
+            {
+              quota_value: quotaValue,
+            });
+          newRecords[key] = Quotares.data;
+        }
+        else if(semesterIds[key])
+        {
+          const Quotares = await axios.post('/api/professor-quotas',
+            {
+              professor_id: Number(professorId),
+              semester_id: semesterIds[key],
+              quota_type: 'CREDIT',
+              quota_value: quotaValue,
+            });
+          newRecords[key] = Quotares.data;
+        }
+      }
 
+      setQuotaRecords(newRecords);
       alert('정보가 성공적으로 업데이트되었습니다.');
       setIsEdit(false);
       setPassword('');
 
-      setInitialData((prev) => ({...prev, office, research_field: research, tel, firstQuota, secondQuota}));
+      setInitialData((prev) => ({...prev, office, research_field: research, tel}));
     }
 
     catch (error)
@@ -107,9 +148,9 @@ export default function Setting() {
       setOffice(initialData.office||'');
       setResearch(initialData.research_field||'');
       setTel(initialData.tel||'');
-      setFirstQuota(initialData.firstQuota || '');
-      setSecondQuota(initialData.secondQuota || '');
     }
+    setFirstQuota(quotaRecords.FIRST ? String(quotaRecords.FIRST.quota_value) : '');
+    setSecondQuota(quotaRecords.SECOND ? String(quotaRecords.SECOND.quota_value) : '');
     setPassword('');
     setIsEdit(false);
   };
@@ -155,6 +196,7 @@ export default function Setting() {
             className="setting_input"
             value={isEdit ? password : '********'}
             onChange={(e) => setPassword(e.target.value)}
+            placeholder="변경할 때만 입력해주세요"
 
             disabled={!isEdit}
           />
@@ -168,6 +210,7 @@ export default function Setting() {
             className="setting_input"
             value={office}
             onChange={(e) => setOffice(e.target.value)}
+            placeholder="예: IT5-101"
             disabled={!isEdit}
           />
         </div>
@@ -180,6 +223,7 @@ export default function Setting() {
             className="setting_input"
             value={research}
             onChange={(e) => setResearch(e.target.value)}
+            placeholder="예: 인공지능, 데이터베이스"
             disabled={!isEdit}
           />
         </div>
@@ -192,32 +236,39 @@ export default function Setting() {
             className="setting_input"
             value={tel}
             onChange={(e) => setTel(e.target.value)}
+            placeholder="예: 053-950-0000"
             disabled={!isEdit}
           />
         </div>
 
         <div className="setting_form_group">
-            <label>담당 시수</label>
+            <label>담당 시수{quotaYear && ' ('+quotaYear+'년)'}</label>
             <div className="quota_container">
                 <div className="quota_input_group">
                     <span className="quota_label">1학기 - </span>
                     <input
                         type="number"
+                        min="0"
                         className="setting_input quota_input"
                         value={firstQuota}
-                        onChange={(e) => setFirstQuota(Number(e.target.value))}
+                        onChange={(e) => setFirstQuota(e.target.value)}
+                        placeholder="미입력"
                         disabled={!isEdit}
                     />
+                    <span className="quota_label">{quotaRecords.FIRST?.quota_type === 'HOUR' ? '시간' : '학점'}</span>
                 </div>
                 <div className="quota_input_group">
-                    <span className="quota_label">2학기 -</span>
+                    <span className="quota_label">2학기 - </span>
                     <input
                         type="number"
+                        min="0"
                         className="setting_input quota_input"
                         value={secondQuota}
-                        onChange={(e) => setSecondQuota(Number(e.target.value))}
+                        onChange={(e) => setSecondQuota(e.target.value)}
+                        placeholder="미입력"
                         disabled={!isEdit}
                     />
+                    <span className="quota_label">{quotaRecords.SECOND?.quota_type === 'HOUR' ? '시간' : '학점'}</span>
                 </div>
             </div>
         </div>

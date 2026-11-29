@@ -11,6 +11,13 @@ export default function Facility() {
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
     const fileInputRef = useRef(null);
+    const [registerOpen, setRegisterOpen] = useState(false);
+    const [registerBusy, setRegisterBusy] = useState(false);
+    const [registerError, setRegisterError] = useState('');
+    const [facilityForm, setFacilityForm] = useState({
+        facility_name: '',
+        facility_description: '',
+    });
 
     useEffect(() => {
     const fetchFacilities = async () => {
@@ -28,7 +35,7 @@ export default function Facility() {
 
     const filteredData = facilityList.filter(
     (item) =>
-      item.name?.toLowerCase().includes(searchTerm.toLowerCase()) || item.description?.toLowerCase().includes(searchTerm.toLowerCase()));
+      item.facility_name?.toLowerCase().includes(searchTerm.toLowerCase()) || item.facility_description?.toLowerCase().includes(searchTerm.toLowerCase()));
 
     const handleDownloadTemplate = () => {
         const templateData = [
@@ -97,8 +104,8 @@ export default function Facility() {
               const trans = jsonData.map((row) =>
                     axios.post('/api/facilities',
                       {
-                        name: row['명칭'] || '',
-                        description: row['상세 설명'] || '',
+                        facility_name: String(row['명칭'] || ''),
+                        facility_description: String(row['상세 설명'] || ''),
                       })
                 );
 
@@ -115,6 +122,64 @@ export default function Facility() {
             }
         };
         reader.readAsArrayBuffer(file);
+    };
+
+    const openFacilityRegister = () => {
+        setRegisterError('');
+        setRegisterOpen(true);
+    };
+
+    const closeFacilityRegister = () => {
+        if (registerBusy) return;
+        setRegisterOpen(false);
+    };
+
+    const changeFacilityForm = (e) => {
+        const { name, value } = e.target;
+
+        setFacilityForm((previous) => ({
+            ...previous,
+            [name]: value,
+        }));
+    };
+
+    const submitFacilityRegister = async (e) => {
+        e.preventDefault();
+        if (registerBusy) return;
+
+        const facilityName = facilityForm.facility_name.trim();
+        const facilityDescription = facilityForm.facility_description.trim();
+
+        if (!facilityName) {
+            setRegisterError('시설 명칭을 입력해주세요.');
+            return;
+        }
+
+        setRegisterBusy(true);
+        setRegisterError('');
+
+        try {
+            await axios.post('/api/facilities', {
+                facility_name: facilityName,
+                facility_description: facilityDescription || null,
+            });
+
+            const refreshed = await axios.get('/api/facilities');
+            setFacilityList(refreshed.data);
+            setFacilityForm({
+                facility_name: '',
+                facility_description: '',
+            });
+            setRegisterOpen(false);
+        } catch (error) {
+            if (error.response?.status === 409) {
+                setRegisterError('이미 등록된 시설입니다.');
+            } else {
+                setRegisterError('등록 실패: ' + (error.response?.data?.message || error.message));
+            }
+        } finally {
+            setRegisterBusy(false);
+        }
     };
 
   if (loading)
@@ -140,7 +205,7 @@ export default function Facility() {
                   <span className="btn_icon">+</span>
                   시설 다중 등록
                 </button>
-                <button type="button" className="btn">
+                <button type="button" className="btn" onClick={openFacilityRegister}>
                   <span className="btn_icon">+</span>
                   시설 등록
                 </button>
@@ -171,8 +236,8 @@ export default function Facility() {
                   filteredData.map((row, index) => (
                     <tr key={row.id || index}>
                       <td className="col_id">{String(index + 1).padStart(2, '0')}</td>
-                      <td className="col_name">{row.name}</td>
-                      <td className="col_description">{row.description || '-'}</td>
+                      <td className="col_name">{row.facility_name}</td>
+                      <td className="col_description">{row.facility_description || '-'}</td>
                     </tr>
                   ))
                 ) : (
@@ -185,6 +250,64 @@ export default function Facility() {
               </tbody>
             </table>
           </div>
+
+          {registerOpen && (
+            <>
+              <div className="registration-overlay" onClick={closeFacilityRegister} />
+
+              <aside
+                className="registration-panel"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="facility-register-title"
+              >
+                <div className="registration-header">
+                  <h2 id="facility-register-title">시설 등록</h2>
+                  <button
+                    type="button"
+                    className="registration-close"
+                    onClick={closeFacilityRegister}
+                    disabled={registerBusy}
+                    aria-label="닫기"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <form className="registration-form" onSubmit={submitFacilityRegister}>
+                  <fieldset disabled={registerBusy}>
+                    <label>
+                      명칭
+                      <input
+                        name="facility_name"
+                        value={facilityForm.facility_name}
+                        onChange={changeFacilityForm}
+                        placeholder="예: 빔프로젝터"
+                        required
+                      />
+                    </label>
+
+                    <label>
+                      상세 설명
+                      <textarea
+                        name="facility_description"
+                        value={facilityForm.facility_description}
+                        onChange={changeFacilityForm}
+                        placeholder="예: 강의실 전면 설치형"
+                        rows={4}
+                      />
+                    </label>
+                  </fieldset>
+
+                  {registerError && <p role="alert">{registerError}</p>}
+
+                  <button type="submit" className="btn" disabled={registerBusy}>
+                    {registerBusy ? '처리 중…' : '등록'}
+                  </button>
+                </form>
+              </aside>
+            </>
+          )}
         </div>
     );
 }

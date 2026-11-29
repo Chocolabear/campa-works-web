@@ -38,11 +38,11 @@ export default function Register()
             {
                 await axios.post('/api/users', {
                     email: formData.email,
-                    name: formData.name,
+                    username: formData.name,
                     password: formData.password,
-                    role: formData.role
+                    role: formData.role,
+                    is_super: false
                 });
-                console.log('회원가입 시도:', formData);
                 alert('회원가입이 완료되었습니다.');
                 navigate('/login')
             }
@@ -116,7 +116,7 @@ export default function Register()
                 <input
                     type="radio"
                     name="role"
-                    value="교수"
+                    value="PROFESSOR"
                     checked={formData.role === 'PROFESSOR'}
                     onChange={handleChange}>
                 </input>
@@ -126,7 +126,7 @@ export default function Register()
                 <input
                     type="radio"
                     name="role"
-                    value="조교"
+                    value="ASSISTANT"
                     checked={formData.role === 'ASSISTANT'}
                     onChange={handleChange}>
                 </input>

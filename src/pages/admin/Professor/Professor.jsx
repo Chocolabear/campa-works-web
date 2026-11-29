@@ -1,34 +1,110 @@
 import { useState, useEffect } from 'react';
 import './Professor.css';
 import checkedIcon from '../../../assets/icons/check.png';
+import uncheckedIcon from '../../../assets/icons/uncheck.png';
+import searchIcon from '../../../assets/icons/sear.png';
 import axios from 'axios';
 
 const formatPosition = (position) => {
     switch (position) {
         case 'PROFESSOR':
             return '전임 교수';
-        case 'INVITED_PROFESSOR':
+        case 'INVITED':
             return '초빙 교수';
         case 'CONCURRENT':
             return '겸임 교수';
-        case 'VISITING_PROFESSOR':
+        case 'VISITING':
             return '방문 교수';
         case 'EMERITUS':
             return '명예 교수';
         default:
-            return position || '오류';
+            return position || '미등록';
     }
 };
+
+const POSITION_ORDER = [
+    'PROFESSOR',
+    'INVITED',
+    'CONCURRENT',
+    'VISITING',
+    'EMERITUS',
+];
 
 export default function Professor() {
     const [professorList, setProfessorList] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [searchTerm, setSearchTerm] = useState('');
+    const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+    const [onlyUnsubmitted, setOnlyUnsubmitted] = useState(false);
 
-    useEffect(() => {
+        useEffect(() => {
         const fetchProfessors = async () => {
             try {
-                const response = await axios.get('/api/professors');
-                setProfessorList(response.data);
+                const [usersRes, professorsRes] = await Promise.all([
+                    axios.get('/api/users', {
+                        params: { role: 'PROFESSOR' },
+                    }),
+                    axios.get('/api/professors'),
+                ]);
+
+                const professorsByUserId = new Map(
+                    professorsRes.data.map((professor) => [
+                        professor.user.id,
+                        professor,
+                    ]),
+                );
+
+                const rows = usersRes.data.map((user) => {
+                    const professor = professorsByUserId.get(user.id);
+
+                    return {
+                        id: user.id,
+                        user,
+                        professorId: professor?.id,
+                        position: professor?.position,
+                        office: professor?.office,
+                        hasSubmitted: null,
+                    };
+                });
+
+                setProfessorList(rows);
+
+                try {
+                    const [preferencesRes, semestersRes] = await Promise.all([
+                        axios.get('/api/course-preferences'),
+                        axios.get('/api/semesters'),
+                    ]);
+
+                    const activeSemesters = semestersRes.data.filter(
+                        (semester) => semester.semester_status === 'ACTIVE',
+                    );
+
+                    if (activeSemesters.length !== 1) return;
+
+                    const activeSemester = activeSemesters[0];
+
+                    const submittedProfessorIds = new Set(
+                        preferencesRes.data
+                            .filter((preference) => {
+                                const curriculum = preference.course.course_curriculum.curriculum;
+
+                                return (
+                                    curriculum.semester.year + curriculum.grade - 1 === activeSemester.year &&
+                                    curriculum.semester.semester_ === activeSemester.semester_
+                                );
+                            })
+                            .map((preference) => preference.professor.id),
+                    );
+
+                    setProfessorList(
+                        rows.map((row) => ({
+                            ...row,
+                            hasSubmitted: submittedProfessorIds.has(row.professorId),
+                        })),
+                    );
+                } catch (error) {
+                    console.error('Error fetching preferences:', error);
+                }
             } catch (error) {
                 console.error('Error fetching professors:', error);
             } finally {
@@ -43,6 +119,50 @@ export default function Professor() {
         return <div className="Container">로딩 중...</div>;
     }
 
+    const handleSort = (key) => {
+        setSortConfig((prev) => ({
+            key,
+            direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc',
+        }));
+    };
+
+    const sortMark = (key) => {
+        if (sortConfig.key !== key) return '↕';
+        return sortConfig.direction === 'asc' ? '▲' : '▼';
+    };
+
+    const term = searchTerm.trim().toLowerCase();
+
+    const filteredList = professorList.filter((row) => {
+        if (onlyUnsubmitted && row.hasSubmitted !== false) return false;
+        if (!term) return true;
+
+        return (
+            row.user?.username?.toLowerCase().includes(term) ||
+            row.user?.email?.toLowerCase().includes(term) ||
+            row.office?.toLowerCase().includes(term) ||
+            formatPosition(row.position).includes(term)
+        );
+    });
+
+    const sortedList = [...filteredList];
+
+    if (sortConfig.key === 'name') {
+        sortedList.sort((a, b) => (a.user?.username || '').localeCompare(b.user?.username || '', 'ko'));
+    } else if (sortConfig.key === 'position') {
+        sortedList.sort((a, b) => {
+            const positionA = POSITION_ORDER.indexOf(a.position);
+            const positionB = POSITION_ORDER.indexOf(b.position);
+
+            return positionA - positionB ||
+                (a.user?.username || '').localeCompare(b.user?.username || '', 'ko');
+        });
+    }
+
+    if (sortConfig.key && sortConfig.direction === 'desc') {
+        sortedList.reverse();
+    }
+
     return (
         <div className="Container">
             <div className="Header">
@@ -52,41 +172,71 @@ export default function Professor() {
                 </div>
             </div>
 
+            <div className="filter_row">
+                <div className="search_container">
+                    <img src={searchIcon} alt="검색 아이콘" className="search_icon_img" />
+                    <input
+                        type="text"
+                        className="search_input"
+                        placeholder="검색어를 입력해주세요."
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                    />
+                </div>
+
+                <label className="unsubmitted_toggle">
+                    <input
+                        type="checkbox"
+                        checked={onlyUnsubmitted}
+                        onChange={(e) => setOnlyUnsubmitted(e.target.checked)}
+                    />
+                    선호도 미제출만 보기
+                </label>
+            </div>
+
             <div className="table_container">
                 <table className="professor_table">
                     <thead>
                         <tr>
                             <th style={{ width: '60px' }}>#</th>
-                            <th style={{ width: '25%' }}>교수명</th>
-                            <th style={{ width: '20%' }}>직급</th>
+                            <th style={{ width: '25%', cursor: 'pointer' }} onClick={() => handleSort('name')}>
+                                교수명 {sortMark('name')}
+                            </th>
+                            <th style={{ width: '20%', cursor: 'pointer' }} onClick={() => handleSort('position')}>
+                                직급 {sortMark('position')}
+                            </th>
                             <th style={{ width: '35%' }}>이메일</th>
                             <th style={{ width: '20%' }}>선호도</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {professorList.length > 0 ? (
-                            professorList.map((row, index) => (
+                        {sortedList.length > 0 ? (
+                            sortedList.map((row, index) => (
                                 <tr key={row.id}>
                                     <td className="col_id">{String(index + 1).padStart(2, '0')}</td>
                                     <td className="col_professor_info">
-                                        <div className="col_name">{row.user?.name}</div>
+                                        <div className="col_name">{row.user?.username}</div>
                                         <div className="col_lab">{row.office}</div>
                                     </td>
                                     <td>{formatPosition(row.position)}</td>
-                                    <td>{row.user?.email}</td>
+                                    <td>{row.user?.email?.replace(/\s*\[at\]\s*/gi, '@')}</td>
                                     <td>
-                                        <img
-                                            src={checkedIcon}
-                                            alt="완료"
-                                            className="status_icon_img"
-                                        />
+                                        {row.hasSubmitted === null ? (
+                                            <span title="활성 학기 또는 선호도 조회 상태를 확인해주세요">—</span>
+                                        ) : (
+                                            <img
+                                                src={row.hasSubmitted ? checkedIcon : uncheckedIcon}
+                                                alt={row.hasSubmitted ? '제출 완료' : '미제출'}
+                                                className="status_icon_img"
+                                            />
+                                        )}
                                     </td>
                                 </tr>
                             ))
                         ) : (
                             <tr>
                                 <td colSpan="5" className="no_data">
-                                    등록된 교수 정보가 없습니다.
+                                    {professorList.length > 0 ? '조건에 맞는 교수가 없습니다.' : '등록된 교수 정보가 없습니다.'}
                                 </td>
                             </tr>
                         )}
