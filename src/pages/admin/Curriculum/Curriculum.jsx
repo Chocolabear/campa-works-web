@@ -1,7 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import './Curriculum.css';
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 import searchIcon from '../../../assets/icons/sear.png';
+import downloadIcon from '../../../assets/icons/down.png';
 
 const THIS_YEAR = new Date().getFullYear();
 const CURRENT_YEAR = THIS_YEAR + 1;
@@ -18,6 +20,31 @@ const emptyForm = {
     course_name: '', course_code: '', course_category: '', credit: '', lecture: '', practice: '',
 };
 const isNonNegativeInt = (v) => v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0;
+const BULK_COLUMNS = ['연도', '학기', '전공코드', '학년', '과목코드', '과목명', '교과구분', '학점', '이론', '실습'];
+const BULK_SEMESTER = { '1학기': 'FIRST', '2학기': 'SECOND' };
+const BULK_MAJORS = [
+    ['인공지능시스템학과', 'A701'],
+    ['심화컴퓨팅전공', 'A70201'],
+    ['첨단AI컴퓨팅전공', 'A70202'],
+    ['AI자율학부', 'A703'],
+    ['심화컴퓨팅전공', '1O0209'],
+    ['첨단컴퓨팅연구전공', '1O0210'],
+    ['인공지능컴퓨팅전공', '1O0208'],
+    ['글로벌소프트웨어융합전공', '1O0204'],
+    ['컴퓨터학부', '1O02'],
+    ['플랫폼소프트웨어전공', '1O0205'],
+    ['데이터과학전공', '1O0206'],
+    ['ICT융합학과', '1O15'],
+    ['컴퓨터학부', '21153'],
+    ['ICT융합전공', '2115302'],
+    ['디지털융합전공', '2115303'],
+    ['정보과학과', '21168'],
+    ['데이터융합컴퓨팅학과', '21180'],
+    ['ABB융합전공', '211A2'],
+    ['정보보호학과', '2111U'],
+    ['산업대학원컴퓨터공학전공', '2260108'],
+];
+const BULK_CATEGORY = Object.fromEntries(Object.entries(CATEGORY_LABEL).map(([value, label]) => [label, value]));
 
 export default function Curriculum() {
     const [searchTerm, setSearchTerm] = useState('');
@@ -30,6 +57,8 @@ export default function Curriculum() {
     const [form, setForm] = useState(emptyForm);
     const [selectedYear, setSelectedYear] = useState(CURRENT_YEAR);
     const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
+    const [bulkBusy, setBulkBusy] = useState(false);
+    const fileInputRef = useRef(null);
 
     const handleSort = (key) => {
         setSortConfig((prev) => ({ key, direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc' }));
@@ -176,6 +205,189 @@ export default function Curriculum() {
         }
     };
 
+    const handleDownloadTemplate = () => {
+        const worksheet = XLSX.utils.aoa_to_sheet([BULK_COLUMNS]);
+        worksheet['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 8 }, { wch: 15 }, { wch: 20 }, { wch: 40 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+
+        const guide = XLSX.utils.aoa_to_sheet([
+            ['항목', '작성 방법'],
+            ['연도', '예: 2027'],
+            ['학기', '1학기 또는 2학기'],
+            ['전공코드', '전공 코드 (예: 1O0208). 전공코드 시트 참고'],
+            ['학년', '1 ~ 4. 대학원일 경우 1로 작성'],
+            ['과목코드', '예: COMP0217. 과목 관리에 없으면 새 과목으로 등록됩니다'],
+            ['과목명', '예: 자바프로그래밍'],
+            ['교과구분', Object.values(CATEGORY_LABEL).join(', ')],
+            ['학점', '0 이상의 정수'],
+            ['이론', '0 이상의 정수'],
+            ['실습', '0 이상의 정수'],
+        ]);
+        guide['!cols'] = [{ wch: 10 }, { wch: 70 }];
+
+        const majorSheet = XLSX.utils.aoa_to_sheet([['전공명', '전공코드'], ...BULK_MAJORS]);
+        majorSheet['!cols'] = [{ wch: 24 }, { wch: 12 }];
+
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, '커리큘럼등록양식');
+        XLSX.utils.book_append_sheet(workbook, guide, '작성방법');
+        XLSX.utils.book_append_sheet(workbook, majorSheet, '전공코드');
+        XLSX.writeFile(workbook, '커리큘럼_다중_등록_양식.xlsx');
+    };
+
+    const parseBulkRows = (rawRows) => {
+        const errors = [];
+        const parsed = [];
+        const isEmpty = (val) => val === undefined || val === null || String(val).trim() === '';
+
+        rawRows.forEach((row, index) => {
+            const rownum = index + 2;
+
+            const missing = BULK_COLUMNS.filter((column) => isEmpty(row[column]));
+
+            if (missing.length > 0) {
+                errors.push(`엑셀 ${rownum}행: ${missing.join(', ')} 비어 있음`);
+                return;
+            }
+
+            const year = Number(row['연도']);
+            const semesterLabel = String(row['학기']).trim();
+            const majorCode = String(row['전공코드']).trim();
+            const grade = Number(row['학년']);
+            const categoryLabel = String(row['교과구분']).trim();
+
+            const semester = semesters.find((s) => s.year === year && s.semester_ === BULK_SEMESTER[semesterLabel]);
+            if (!BULK_SEMESTER[semesterLabel])
+                errors.push(`엑셀 ${rownum}행: 학기는 1학기 또는 2학기로 적어주세요`);
+            else if (!semester)
+                errors.push(`엑셀 ${rownum}행: ${year}년 ${semesterLabel} 학기 정보가 없습니다`);
+
+            const major = majors.find((m) => m.major_code === majorCode);
+            if (!major)
+                errors.push(`엑셀 ${rownum}행: 전공코드 '${majorCode}'을(를) 찾을 수 없습니다`);
+
+            if (!Number.isInteger(grade) || grade < 1)
+                errors.push(`엑셀 ${rownum}행: 학년은 1 이상의 정수여야 합니다`);
+            if (!BULK_CATEGORY[categoryLabel])
+                errors.push(`엑셀 ${rownum}행: 교과구분은 ${Object.values(CATEGORY_LABEL).join(', ')} 중 하나여야 합니다`);
+            if (!['학점', '이론', '실습'].every((column) => isNonNegativeInt(String(row[column]).trim())))
+                errors.push(`엑셀 ${rownum}행: 학점·이론·실습은 0 이상의 정수여야 합니다`);
+
+            if (semester && major) {
+                parsed.push({
+                    rownum,
+                    semesterId: semester.id,
+                    majorId: major.id,
+                    grade,
+                    courseCode: String(row['과목코드']).trim(),
+                    courseName: String(row['과목명']).trim(),
+                    category: BULK_CATEGORY[categoryLabel],
+                    credit: Number(row['학점']),
+                    lecture: Number(row['이론']),
+                    practice: Number(row['실습']),
+                });
+            }
+        });
+
+        return { errors, parsed };
+    };
+
+    const registerBulkRows = async (rows) => {
+        const curriculums = [...curriculumList];
+        const masterCourses = (await axios.get('/api/master-courses')).data;
+        let added = 0;
+        let existed = 0;
+        const failed = [];
+
+        for (const row of rows) {
+            try {
+                let curriculum = curriculums.find(
+                    (c) => c.semester?.id === row.semesterId && c.major?.id === row.majorId && c.grade === row.grade);
+                if (!curriculum) {
+                    curriculum = (await axios.post('/api/curriculums', { semester_id: row.semesterId, major_id: row.majorId, grade: row.grade })).data;
+                    curriculums.push(curriculum);
+                }
+
+                let course = masterCourses.find((c) => c.course_code === row.courseCode);
+                if (!course) {
+                    course = (await axios.post('/api/master-courses', {
+                        course_code: row.courseCode,
+                        course_name: row.courseName,
+                        course_en_name: '',
+                        credit: row.credit,
+                        lecture: row.lecture,
+                        practice: row.practice,
+                        course_type: 'UNDERGRADUATE',
+                        is_core: false,
+                        course_status: 'ACTIVE',
+                    })).data;
+                    masterCourses.push(course);
+                }
+
+                await axios.post('/api/course-curriculums', {
+                    master_course_id: course.id,
+                    curriculum_id: curriculum.id,
+                    course_category: row.category,
+                });
+                added += 1;
+            } catch (error) {
+                if (error.response?.status === 409)
+                    existed += 1;
+                else
+                    failed.push(`엑셀 ${row.rownum}행: ` + (error.response?.data?.message || error.message));
+            }
+        }
+
+        return { added, existed, failed };
+    };
+
+    const handleBulkFileChange = (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = async (event) => {
+            try {
+                const workbook = XLSX.read(new Uint8Array(event.target.result), { type: 'array' });
+                const worksheet = workbook.Sheets[workbook.SheetNames[0]];
+                const rawRows = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+                if (rawRows.length === 0)
+                    return alert('엑셀 파일이 비어있습니다. 확인 후 다시 시도해주세요.');
+
+                const { errors, parsed } = parseBulkRows(rawRows);
+                if (errors.length > 0) {
+                    const shown = errors.slice(0, 20).join('\n');
+                    const more = errors.length > 20 ? `\n...외 ${errors.length - 20}건` : '';
+                    return alert('아래 내용을 수정한 뒤 다시 올려주세요. 아무것도 등록되지 않았습니다.\n\n' + shown + more);
+                }
+
+                if (parsed.length === 0)
+                    return alert('엑셀 파일이 비어있습니다. 확인 후 다시 시도해주세요.');
+
+                if (!window.confirm(`${parsed.length}건을 등록할까요?`)) return;
+
+                setBulkBusy(true);
+                const { added, existed, failed } = await registerBulkRows(parsed);
+
+                const [curRes, ccRes] = await Promise.all([
+                    axios.get('/api/curriculums'),
+                    axios.get('/api/course-curriculums'),
+                ]);
+                setCurriculumList(curRes.data);
+                setCourseLinks(ccRes.data);
+
+                const failedText = failed.length > 0 ? '\n\n' + failed.slice(0, 20).join('\n') : '';
+                alert(`등록 ${added}건 / 이미 있음 ${existed}건 / 실패 ${failed.length}건` + failedText);
+            } catch (error) {
+                alert('다중 등록 실패\n' + (error.response?.data?.message || error.message));
+            } finally {
+                setBulkBusy(false);
+            }
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
     if (loading) {
         return <div className="Container">로딩 중...</div>;
     }
@@ -189,10 +401,19 @@ export default function Curriculum() {
                 </div>
 
                 <div className="button_group">
+                    <button type="button" className="btn" onClick={handleDownloadTemplate}>
+                        <img src={downloadIcon} alt="다운로드 아이콘" className="btn_icon_img" />
+                        기본 양식 다운로드
+                    </button>
+                    <button type="button" className="btn" onClick={() => fileInputRef.current?.click()} disabled={bulkBusy}>
+                        <span className="btn_icon">+</span>
+                        {bulkBusy ? '등록 중…' : '다중 등록'}
+                    </button>
                     <button type="button" className="btn" onClick={() => setPanelOpen(true)}>
                         <span className="btn_icon">+</span>
                         커리큘럼 등록
                     </button>
+                    <input type="file" ref={fileInputRef} style={{ display: 'none' }} onChange={handleBulkFileChange} accept=".xlsx, .xls" />
                 </div>
             </div>
 
