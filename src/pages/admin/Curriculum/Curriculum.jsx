@@ -200,8 +200,24 @@ export default function Curriculum() {
         const worksheet = XLSX.utils.json_to_sheet([BULK_GUIDE], { header: BULK_COLUMNS });
         worksheet['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 8 }, { wch: 15 }, { wch: 20 }, { wch: 40 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
 
+        const guide = XLSX.utils.aoa_to_sheet([
+            ['항목', '작성 방법'],
+            ['연도', '예: 2027'],
+            ['학기', '1학기 또는 2학기'],
+            ['전공코드', '전공 코드 (예: 1O0208)'],
+            ['학년', '1 ~ 4'],
+            ['과목코드', '예: COMP0217. 과목 관리에 없으면 새 과목으로 등록됩니다'],
+            ['과목명', '예: 자바프로그래밍'],
+            ['교과구분', Object.values(CATEGORY_LABEL).join(', ')],
+            ['학점', '0 이상의 정수'],
+            ['이론', '0 이상의 정수'],
+            ['실습', '0 이상의 정수'],
+        ]);
+        guide['!cols'] = [{ wch: 10 }, { wch: 70 }];
+
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '커리큘럼등록양식');
+        XLSX.utils.book_append_sheet(workbook, guide, '작성방법');
         XLSX.writeFile(workbook, '커리큘럼_다중_등록_양식.xlsx');
     };
 
