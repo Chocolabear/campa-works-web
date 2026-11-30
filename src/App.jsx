@@ -19,6 +19,7 @@ import ProfessorSchedule from './pages/professor/Schedule/Schedule';
 import TimetablePre from './pages/admin/Timetable/TimetablePre';
 import Timetable from './pages/admin/Timetable/Timetable';
 import Semester from './pages/admin/Semester/Semester';
+import Major from './pages/admin/Major/Major';
 //import Header from './component/Header/Header';
 //import Sidebar from './component/Sidebar/sidebar';
 
@@ -45,6 +46,7 @@ function App() {
             <Route path="/timetable/:building/:floor/:room" element={<Timetable />} />
             <Route path="/professor" element={<Professor/>}/>
             <Route path="/semesters" element={<Semester/>}/>
+            <Route path="/majors" element={<Major/>}/>
 
             <Route path="/professor/dashboard" element={<ProfessorDashboard/>}/>
             <Route path="/professor/setting" element={<Setting/>}/>
