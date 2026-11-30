@@ -6,6 +6,7 @@ import uncheckIcon from '../../../assets/icons/uncheck.png';
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { latestActiveSemester } from '../../../utils/semester';
 
 const professorlist=
 [
@@ -48,16 +49,13 @@ export default function Dashboard() {
                 const { data: semesters } = await axios.get('/api/semesters', options);
                 if (controller.signal.aborted) return;
 
-                const active = semesters.filter(
-                    (semester) => semester.semester_status === 'ACTIVE',
-                );
+                const semester = latestActiveSemester(semesters);
 
-                if (active.length !== 1) {
-                    setStatsError('활성 학기를 하나로 설정해주세요.');
+                if (!semester) {
+                    setStatsError('활성 학기가 없습니다.');
                     return;
                 }
 
-                const semester = active[0];
                 setSemesterId(semester.id);
                 const semesterNames = {
                     FIRST: '1학기',

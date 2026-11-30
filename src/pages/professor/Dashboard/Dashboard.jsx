@@ -7,6 +7,7 @@ import scheduleIcon from '../../../assets/icons/schedule.png';
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { latestActiveSemester } from '../../../utils/semester';
 
 const SEMESTER_NAMES = { FIRST: '1학기', SUMMER: '여름학기', SECOND: '2학기', WINTER: '겨울학기' };
 
@@ -29,12 +30,11 @@ export default function ProfessorDashboard() {
             }
             try {
                 const { data: semesters } = await axios.get('/api/semesters');
-                const active = semesters.filter((s) => s.semester_status === 'ACTIVE');
-                if (active.length !== 1) {
-                    setError('활성 학기가 하나로 설정되어 있지 않습니다.');
+                const semester = latestActiveSemester(semesters);
+                if (!semester) {
+                    setError('활성 학기가 없습니다.');
                     return;
                 }
-                const semester = active[0];
                 setSemesterLabel(`${semester.year}학년도 ${SEMESTER_NAMES[semester.semester_]} 현황`);
 
                 const isThisSemester = (course) => {

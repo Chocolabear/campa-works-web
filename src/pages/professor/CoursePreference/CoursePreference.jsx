@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { latestActiveSemester } from '../../../utils/semester';
 import searchIcon from '../../../assets/icons/sear.png';
 import './CoursePreference.css';
 
@@ -103,24 +104,18 @@ export default function CoursePreference() {
 
         setQuotas(myQuotas);
 
-        const active = semesterRes.data.filter(
-          (semester) => semester.semester_status === 'ACTIVE',
-        );
+        const activeSemester = latestActiveSemester(semesterRes.data);
 
-        if (active.length !== 1) {
-          setSemesterError(
-            active.length === 0
-              ? '활성 학기가 없어 제출할 수 없습니다.'
-              : '활성 학기가 여러 개입니다. 관리자에게 문의해주세요.',
-          );
+        if (!activeSemester) {
+          setSemesterError('활성 학기가 없어 제출할 수 없습니다.');
           return;
         }
 
-        const id = active[0].id;
+        const id = activeSemester.id;
 
         const yearSemesters = semesterRes.data.filter(
           (row) =>
-            row.year === active[0].year &&
+            row.year === activeSemester.year &&
             SEMESTER_TABS.some(([key]) => key === row.semester_),
         );
 
@@ -137,7 +132,7 @@ export default function CoursePreference() {
         setAllCourses(
           offeredRes.flatMap((res) => res.data).map(toPreferenceCourse),
         );
-        setSelectedSemester(active[0].semester_);
+        setSelectedSemester(activeSemester.semester_);
 
         try {
           const { data: preferences } = await axios.get('/api/course-preferences', {
@@ -152,7 +147,7 @@ export default function CoursePreference() {
           const savedBySemester = {};
 
           for (const [key] of SEMESTER_TABS) {
-            const semester = { year: active[0].year, semester_: key };
+            const semester = { year: activeSemester.year, semester_: key };
 
             savedBySemester[key] = preferences
               .filter(
@@ -168,7 +163,7 @@ export default function CoursePreference() {
 
           for (const [key] of SEMESTER_TABS) {
             const semester = semesterRes.data.find(
-              (row) => row.year === active[0].year && row.semester_ === key,
+              (row) => row.year === activeSemester.year && row.semester_ === key,
             );
             const quota = myQuotas.find((row) => row.semester.id === semester?.id);
 
@@ -182,7 +177,7 @@ export default function CoursePreference() {
           setQuotaInputs(inputs);
           setRankedBySemester(savedBySemester);
           setSemesterId(id);
-          setActiveSemester(active[0]);
+          setActiveSemester(activeSemester);
         } catch (error) {
           if (!controller.signal.aborted) {
             setSemesterError(

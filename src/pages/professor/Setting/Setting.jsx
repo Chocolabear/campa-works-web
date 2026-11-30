@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { latestActiveSemester } from '../../../utils/semester';
 import './Setting.css';
 
 export default function Setting() {
@@ -38,7 +39,7 @@ export default function Setting() {
 
         const Semres = await axios.get('/api/semesters');
         const Quotares = await axios.get('/api/professor-quotas');
-        const active = Semres.data.find((s) => s.semester_status === 'ACTIVE');
+        const active = latestActiveSemester(Semres.data);
 
         if(active)
         {

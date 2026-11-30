@@ -4,6 +4,7 @@ import checkedIcon from '../../../assets/icons/check.png';
 import uncheckedIcon from '../../../assets/icons/uncheck.png';
 import searchIcon from '../../../assets/icons/sear.png';
 import axios from 'axios';
+import { latestActiveSemester } from '../../../utils/semester';
 
 const formatPosition = (position) => {
     switch (position) {
@@ -75,13 +76,8 @@ export default function Professor() {
                         axios.get('/api/semesters'),
                     ]);
 
-                    const activeSemesters = semestersRes.data.filter(
-                        (semester) => semester.semester_status === 'ACTIVE',
-                    );
-
-                    if (activeSemesters.length !== 1) return;
-
-                    const activeSemester = activeSemesters[0];
+                    const activeSemester = latestActiveSemester(semestersRes.data);
+                    if (!activeSemester) return;
 
                     const submittedProfessorIds = new Set(
                         preferencesRes.data

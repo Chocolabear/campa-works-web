@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import '../CoursePreference/CoursePreference.css';
+import { latestActiveSemester } from '../../../utils/semester';
 
 const SEMESTER_TABS = [
   ['FIRST', '1학기'],
@@ -55,17 +56,15 @@ export default function ProfessorAssignment() {
           axios.get('/api/professor-quotas'),
         ]);
 
-        const active = semesterRes.data.filter(
-          (semester) => semester.semester_status === 'ACTIVE',
-        );
+        const activeSemester = latestActiveSemester(semesterRes.data);
 
-        if (active.length !== 1) {
-          setLoadError('활성 학기가 하나로 설정되어 있지 않습니다. 관리자에게 문의해주세요.');
+        if (!activeSemester) {
+          setLoadError('활성 학기가 없습니다. 관리자에게 문의해주세요.');
           return;
         }
 
-        setActiveSemester(active[0]);
-        setSelectedSemester(active[0].semester_);
+        setActiveSemester(activeSemester);
+        setSelectedSemester(activeSemester.semester_);
         setSemesters(semesterRes.data);
         setAssignments(
           assignmentRes.data.filter((row) => row.professor.id === professorId),
