@@ -73,10 +73,7 @@ export default function CoursePreference() {
 
     async function load() {
       try {
-        const [courseRes, bookmarkRes, semesterRes, poolRes, quotaRes] = await Promise.all([
-          axios.get('/api/courses', {
-            signal: controller.signal,
-          }),
+        const [bookmarkRes, semesterRes, poolRes, quotaRes] = await Promise.all([
           axios.get('/api/course-preference-bookmarks', {
             params: { professor_id: professorId },
             signal: controller.signal,
@@ -121,14 +118,31 @@ export default function CoursePreference() {
 
         const id = active[0].id;
 
-        setAllCourses(courseRes.data.map(toPreferenceCourse));
+        const yearSemesters = semesterRes.data.filter(
+          (row) =>
+            row.year === active[0].year &&
+            SEMESTER_TABS.some(([key]) => key === row.semester_),
+        );
+
+        const offeredRes = await Promise.all(
+          yearSemesters.map((row) =>
+            axios.get('/api/courses/offered/' + row.id, {
+              signal: controller.signal,
+            }),
+          ),
+        );
+
+        if (controller.signal.aborted) return;
+
+        setAllCourses(
+          offeredRes.flatMap((res) => res.data).map(toPreferenceCourse),
+        );
         setSelectedSemester(active[0].semester_);
 
         try {
           const { data: preferences } = await axios.get('/api/course-preferences', {
             params: {
               professor_id: professorId,
-              semester_id: id,
             },
             signal: controller.signal,
           });
