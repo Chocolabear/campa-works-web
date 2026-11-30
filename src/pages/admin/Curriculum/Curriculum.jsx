@@ -21,20 +21,29 @@ const emptyForm = {
 };
 const isNonNegativeInt = (v) => v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0;
 const BULK_COLUMNS = ['연도', '학기', '전공코드', '학년', '과목코드', '과목명', '교과구분', '학점', '이론', '실습'];
-const BULK_GUIDE = {
-    '연도': '예시 2027',
-    '학기': '1학기 or 2학기',
-    '전공코드': '예시 1O0208',
-    '학년': '1 ~ 4',
-    '과목코드': '예시 COMP0217',
-    '과목명': '예시 자바프로그래밍',
-    '교과구분': '전공필수 or 전공 or 교양 or 일반선택 or 교직',
-    '학점': '예시 3',
-    '이론': '예시 2',
-    '실습': '예시 2',
-};
-const isBulkGuideRow = (row) => BULK_COLUMNS.every((column) => String(row[column]).trim() === BULK_GUIDE[column]);
 const BULK_SEMESTER = { '1학기': 'FIRST', '2학기': 'SECOND' };
+const BULK_MAJORS = [
+    ['인공지능시스템학과', 'A701'],
+    ['심화컴퓨팅전공', 'A70201'],
+    ['첨단AI컴퓨팅전공', 'A70202'],
+    ['AI자율학부', 'A703'],
+    ['심화컴퓨팅전공', '1O0209'],
+    ['첨단컴퓨팅연구전공', '1O0210'],
+    ['인공지능컴퓨팅전공', '1O0208'],
+    ['글로벌소프트웨어융합전공', '1O0204'],
+    ['컴퓨터학부', '1O02'],
+    ['플랫폼소프트웨어전공', '1O0205'],
+    ['데이터과학전공', '1O0206'],
+    ['ICT융합학과', '1O15'],
+    ['컴퓨터학부', '21153'],
+    ['ICT융합전공', '2115302'],
+    ['디지털융합전공', '2115303'],
+    ['정보과학과', '21168'],
+    ['데이터융합컴퓨팅학과', '21180'],
+    ['ABB융합전공', '211A2'],
+    ['정보보호학과', '2111U'],
+    ['산업대학원컴퓨터공학전공', '2260108'],
+];
 const BULK_CATEGORY = Object.fromEntries(Object.entries(CATEGORY_LABEL).map(([value, label]) => [label, value]));
 
 export default function Curriculum() {
@@ -197,15 +206,15 @@ export default function Curriculum() {
     };
 
     const handleDownloadTemplate = () => {
-        const worksheet = XLSX.utils.json_to_sheet([BULK_GUIDE], { header: BULK_COLUMNS });
+        const worksheet = XLSX.utils.aoa_to_sheet([BULK_COLUMNS]);
         worksheet['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 8 }, { wch: 15 }, { wch: 20 }, { wch: 40 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
 
         const guide = XLSX.utils.aoa_to_sheet([
             ['항목', '작성 방법'],
             ['연도', '예: 2027'],
             ['학기', '1학기 또는 2학기'],
-            ['전공코드', '전공 코드 (예: 1O0208)'],
-            ['학년', '1 ~ 4'],
+            ['전공코드', '전공 코드 (예: 1O0208). 전공코드 시트 참고'],
+            ['학년', '1 ~ 4. 대학원일 경우 1로 작성'],
             ['과목코드', '예: COMP0217. 과목 관리에 없으면 새 과목으로 등록됩니다'],
             ['과목명', '예: 자바프로그래밍'],
             ['교과구분', Object.values(CATEGORY_LABEL).join(', ')],
@@ -215,9 +224,13 @@ export default function Curriculum() {
         ]);
         guide['!cols'] = [{ wch: 10 }, { wch: 70 }];
 
+        const majorSheet = XLSX.utils.aoa_to_sheet([['전공명', '전공코드'], ...BULK_MAJORS]);
+        majorSheet['!cols'] = [{ wch: 24 }, { wch: 12 }];
+
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '커리큘럼등록양식');
         XLSX.utils.book_append_sheet(workbook, guide, '작성방법');
+        XLSX.utils.book_append_sheet(workbook, majorSheet, '전공코드');
         XLSX.writeFile(workbook, '커리큘럼_다중_등록_양식.xlsx');
     };
 
@@ -228,7 +241,6 @@ export default function Curriculum() {
 
         rawRows.forEach((row, index) => {
             const rownum = index + 2;
-            if (isBulkGuideRow(row)) return;
 
             const missing = BULK_COLUMNS.filter((column) => isEmpty(row[column]));
 
