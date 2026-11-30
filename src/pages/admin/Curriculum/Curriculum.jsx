@@ -20,7 +20,20 @@ const emptyForm = {
     course_name: '', course_code: '', course_category: '', credit: '', lecture: '', practice: '',
 };
 const isNonNegativeInt = (v) => v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0;
-const BULK_COLUMNS = ['연도', '학기', '전공', '학년', '과목코드', '과목명', '교과구분', '학점'];
+const BULK_COLUMNS = ['연도', '학기', '전공코드', '학년', '과목코드', '과목명', '교과구분', '학점', '이론', '실습'];
+const BULK_GUIDE = {
+    '연도': '예시 2027',
+    '학기': '1학기 or 2학기',
+    '전공코드': '예시 1O0208',
+    '학년': '1 ~ 4',
+    '과목코드': '예시 COMP0217',
+    '과목명': '예시 자바프로그래밍',
+    '교과구분': '전공필수 or 전공 or 교양 or 일반선택 or 교직',
+    '학점': '예시 3',
+    '이론': '예시 2',
+    '실습': '예시 2',
+};
+const isBulkGuideRow = (row) => BULK_COLUMNS.every((column) => String(row[column]).trim() === BULK_GUIDE[column]);
 const BULK_SEMESTER = { '1학기': 'FIRST', '2학기': 'SECOND' };
 const BULK_CATEGORY = Object.fromEntries(Object.entries(CATEGORY_LABEL).map(([value, label]) => [label, value]));
 
@@ -184,25 +197,11 @@ export default function Curriculum() {
     };
 
     const handleDownloadTemplate = () => {
-        const worksheet = XLSX.utils.aoa_to_sheet([BULK_COLUMNS]);
-        worksheet['!cols'] = [{ wch: 8 }, { wch: 8 }, { wch: 22 }, { wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 10 }, { wch: 6 }];
-
-        const guide = XLSX.utils.aoa_to_sheet([
-            ['항목', '작성 방법'],
-            ['연도', '예: 2027'],
-            ['학기', '1학기 또는 2학기'],
-            ['전공', '전공 이름 (예: 인공지능컴퓨팅전공). 이름이 같은 전공이 여러 개면 전공코드로 작성'],
-            ['학년', '1 ~ 4'],
-            ['과목코드', '예: COMP0217. 과목 관리에 없으면 새 과목으로 등록됩니다'],
-            ['과목명', '예: 자바프로그래밍'],
-            ['교과구분', Object.values(CATEGORY_LABEL).join(', ')],
-            ['학점', '0 이상의 정수'],
-        ]);
-        guide['!cols'] = [{ wch: 10 }, { wch: 70 }];
+        const worksheet = XLSX.utils.json_to_sheet([BULK_GUIDE], { header: BULK_COLUMNS });
+        worksheet['!cols'] = [{ wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 8 }, { wch: 15 }, { wch: 20 }, { wch: 40 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
 
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, '커리큘럼등록양식');
-        XLSX.utils.book_append_sheet(workbook, guide, '작성방법');
         XLSX.writeFile(workbook, '커리큘럼_다중_등록_양식.xlsx');
     };
 
@@ -213,6 +212,8 @@ export default function Curriculum() {
 
         rawRows.forEach((row, index) => {
             const rownum = index + 2;
+            if (isBulkGuideRow(row)) return;
+
             const missing = BULK_COLUMNS.filter((column) => isEmpty(row[column]));
 
             if (missing.length > 0) {
@@ -222,10 +223,9 @@ export default function Curriculum() {
 
             const year = Number(row['연도']);
             const semesterLabel = String(row['학기']).trim();
-            const majorText = String(row['전공']).trim();
+            const majorCode = String(row['전공코드']).trim();
             const grade = Number(row['학년']);
             const categoryLabel = String(row['교과구분']).trim();
-            const credit = Number(row['학점']);
 
             const semester = semesters.find((s) => s.year === year && s.semester_ === BULK_SEMESTER[semesterLabel]);
             if (!BULK_SEMESTER[semesterLabel])
@@ -233,30 +233,29 @@ export default function Curriculum() {
             else if (!semester)
                 errors.push(`엑셀 ${rownum}행: ${year}년 ${semesterLabel} 학기 정보가 없습니다`);
 
-            const byCode = majors.filter((m) => m.major_code === majorText);
-            const matchedMajors = byCode.length > 0 ? byCode : majors.filter((m) => m.major_name === majorText);
-            if (matchedMajors.length === 0)
-                errors.push(`엑셀 ${rownum}행: 전공 '${majorText}'을(를) 찾을 수 없습니다`);
-            else if (matchedMajors.length > 1)
-                errors.push(`엑셀 ${rownum}행: '${majorText}' 전공이 여러 개입니다. 전공코드(${matchedMajors.map((m) => m.major_code).join(', ')})로 적어주세요`);
+            const major = majors.find((m) => m.major_code === majorCode);
+            if (!major)
+                errors.push(`엑셀 ${rownum}행: 전공코드 '${majorCode}'을(를) 찾을 수 없습니다`);
 
             if (!Number.isInteger(grade) || grade < 1)
                 errors.push(`엑셀 ${rownum}행: 학년은 1 이상의 정수여야 합니다`);
             if (!BULK_CATEGORY[categoryLabel])
                 errors.push(`엑셀 ${rownum}행: 교과구분은 ${Object.values(CATEGORY_LABEL).join(', ')} 중 하나여야 합니다`);
-            if (!isNonNegativeInt(String(row['학점']).trim()))
-                errors.push(`엑셀 ${rownum}행: 학점은 0 이상의 정수여야 합니다`);
+            if (!['학점', '이론', '실습'].every((column) => isNonNegativeInt(String(row[column]).trim())))
+                errors.push(`엑셀 ${rownum}행: 학점·이론·실습은 0 이상의 정수여야 합니다`);
 
-            if (semester && matchedMajors.length === 1) {
+            if (semester && major) {
                 parsed.push({
                     rownum,
                     semesterId: semester.id,
-                    majorId: matchedMajors[0].id,
+                    majorId: major.id,
                     grade,
                     courseCode: String(row['과목코드']).trim(),
                     courseName: String(row['과목명']).trim(),
                     category: BULK_CATEGORY[categoryLabel],
-                    credit,
+                    credit: Number(row['학점']),
+                    lecture: Number(row['이론']),
+                    practice: Number(row['실습']),
                 });
             }
         });
@@ -287,8 +286,8 @@ export default function Curriculum() {
                         course_name: row.courseName,
                         course_en_name: '',
                         credit: row.credit,
-                        lecture: row.credit,
-                        practice: 0,
+                        lecture: row.lecture,
+                        practice: row.practice,
                         course_type: 'UNDERGRADUATE',
                         is_core: false,
                         course_status: 'ACTIVE',
@@ -334,6 +333,9 @@ export default function Curriculum() {
                     const more = errors.length > 20 ? `\n...외 ${errors.length - 20}건` : '';
                     return alert('아래 내용을 수정한 뒤 다시 올려주세요. 아무것도 등록되지 않았습니다.\n\n' + shown + more);
                 }
+
+                if (parsed.length === 0)
+                    return alert('엑셀 파일이 비어있습니다. 확인 후 다시 시도해주세요.');
 
                 if (!window.confirm(`${parsed.length}건을 등록할까요?`)) return;
 
