@@ -187,7 +187,27 @@
 .room_timetable_top {
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.active_semester_picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #555;
+    font-size: 13px;
+}
+
+.active_semester_picker select {
+    min-width: 190px;
+    padding: 8px 10px;
+    border: 1px solid #c9c9c9;
+    border-radius: 3px;
+    background: #fff;
+    color: #222;
+    font: inherit;
 }
 
 .model_btn {

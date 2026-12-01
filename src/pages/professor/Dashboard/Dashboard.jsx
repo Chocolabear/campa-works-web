@@ -7,20 +7,21 @@ import scheduleIcon from '../../../assets/icons/schedule.png';
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { latestActiveSemester } from '../../../utils/semester';
-
-const SEMESTER_NAMES = { FIRST: '1학기', SUMMER: '여름학기', SECOND: '2학기', WINTER: '겨울학기' };
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
 export default function ProfessorDashboard() {
     const navigate = useNavigate();
     const professorId = Number(sessionStorage.getItem('professorId'));
 
     const [semesterLabel, setSemesterLabel] = useState('학기 현황');
+    const [activeSemesters, setActiveSemesters] = useState([]);
+    const [selectedSemesterId, setSelectedSemesterId] = useState(null);
     const [preferenceCount, setPreferenceCount] = useState(null);
     const [assignedCourses, setAssignedCourses] = useState(null);
     const [quotaText, setQuotaText] = useState(null);
     const [classCount, setClassCount] = useState(null);
     const [error, setError] = useState('');
+    const activeSemester = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
 
     useEffect(() => {
         const fetchData = async () => {
@@ -29,13 +30,18 @@ export default function ProfessorDashboard() {
                 return;
             }
             try {
-                const { data: semesters } = await axios.get('/api/semesters');
-                const semester = latestActiveSemester(semesters);
+                setError('');
+                const { data: semesters } = await axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } });
+                const active = sortSemestersNewestFirst(semesters.filter((semester) => semester.semester_status === 'ACTIVE'));
+                setActiveSemesters(active);
+                const semester = active.find((item) => item.id === selectedSemesterId) || latestActiveSemester(active);
                 if (!semester) {
+                    setSelectedSemesterId(null);
                     setError('활성 학기가 없습니다.');
                     return;
                 }
-                setSemesterLabel(`${semester.year}학년도 ${SEMESTER_NAMES[semester.semester_]} 현황`);
+                if (semester.id !== selectedSemesterId) setSelectedSemesterId(semester.id);
+                setSemesterLabel(`${semester.year}학년도 ${SEMESTER_LABELS[semester.semester_] || semester.semester_} 현황`);
 
                 const isThisSemester = (course) => {
                     const curriculum = course?.course_curriculum?.curriculum;
@@ -80,7 +86,7 @@ export default function ProfessorDashboard() {
             }
         };
         fetchData();
-    }, [professorId]);
+    }, [professorId, selectedSemesterId]);
 
     const submitted = preferenceCount !== null && preferenceCount > 0;
 
@@ -89,6 +95,22 @@ export default function ProfessorDashboard() {
             <header className="dashboardHeader">
                 <h1 className="dashboardTitle">대시보드</h1>
                 <p className="dashboardSubtitle">{semesterLabel}</p>
+                <label className="professor-dashboard-semester-picker">
+                    조회 학기
+                    <select
+                        value={activeSemester?.id ?? ''}
+                        disabled={activeSemesters.length === 0}
+                        onChange={(event) => setSelectedSemesterId(Number(event.target.value))}
+                    >
+                        {activeSemesters.length === 0 ? (
+                            <option value="">활성 학기 없음</option>
+                        ) : activeSemesters.map((semester) => (
+                            <option key={semester.id} value={semester.id}>
+                                {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                            </option>
+                        ))}
+                    </select>
+                </label>
             </header>
 
             {error && <p role="alert">{error}</p>}

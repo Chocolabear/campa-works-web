@@ -2,12 +2,7 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import '../CoursePreference/CoursePreference.css';
 import '../../admin/Timetable/Timetable.css';
-import { latestActiveSemester } from '../../../utils/semester';
-
-const SEMESTER_TABS = [
-  ['FIRST', '1학기'],
-  ['SECOND', '2학기'],
-];
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
 const DAYS = [
   { key: 'MON', label: '월' },
@@ -66,8 +61,8 @@ function blockPosition(startTime, endTime) {
 
 export default function ProfessorSchedule() {
   const professorId = Number(sessionStorage.getItem('professorId'));
-  const [activeSemester, setActiveSemester] = useState(null);
-  const [selectedSemester, setSelectedSemester] = useState('FIRST');
+  const [activeSemesters, setActiveSemesters] = useState([]);
+  const [selectedSemesterId, setSelectedSemesterId] = useState(null);
   const [timetables, setTimetables] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -78,19 +73,19 @@ export default function ProfessorSchedule() {
     async function load() {
       try {
         const [semesterRes, timetableRes] = await Promise.all([
-          axios.get('/api/semesters'),
+          axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } }),
           axios.get('/api/timetables'),
         ]);
 
-        const activeSemester = latestActiveSemester(semesterRes.data);
+        const active = sortSemestersNewestFirst(semesterRes.data.filter((semester) => semester.semester_status === 'ACTIVE'));
+        setActiveSemesters(active);
+        const activeSemester = latestActiveSemester(active);
 
         if (!activeSemester) {
           setLoadError('활성 학기가 없습니다. 관리자에게 문의해주세요.');
           return;
         }
 
-        setActiveSemester(activeSemester);
-        setSelectedSemester(activeSemester.semester_);
         setTimetables(
           timetableRes.data.filter(
             (row) => row.assignment.professor.id === professorId,
@@ -106,14 +101,14 @@ export default function ProfessorSchedule() {
     load();
   }, [professorId]);
 
+  const activeSemester = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
+
   if (!professorId) return <p>교수 계정으로 로그인해주세요.</p>;
   if (loading) return <p>강의 시간표를 불러오는 중입니다.</p>;
   if (loadError) return <p role="alert">{loadError}</p>;
 
-  const year = activeSemester.year;
-
   const myClasses = timetables.filter((row) =>
-    isOffered(row.assignment.course, year, selectedSemester),
+    isOffered(row.assignment.course, activeSemester.year, activeSemester.semester_),
   );
 
   const courseIds = [];
@@ -136,22 +131,18 @@ export default function ProfessorSchedule() {
           <p className="course-pref-description">
             학기별 강의 시간과 강의실을 확인할 수 있습니다.
           </p>
+          <label className="professor-active-semester-picker">
+            조회 학기
+            <select value={activeSemester.id} onChange={(event) => setSelectedSemesterId(Number(event.target.value))}>
+              {activeSemesters.map((semester) => (
+                <option key={semester.id} value={semester.id}>
+                  {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </header>
-
-      <div className="course-pref-tabs" role="tablist" aria-label="학기">
-        {SEMESTER_TABS.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={selectedSemester === key}
-            className={'course-pref-tab' + (selectedSemester === key ? ' active' : '')}
-            onClick={() => setSelectedSemester(key)}>
-            {year}년 {label}
-          </button>
-        ))}
-      </div>
 
       <div className="course-pref-list-header">
         <h2>

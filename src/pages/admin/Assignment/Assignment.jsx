@@ -2,17 +2,11 @@ import { useState, useEffect } from 'react';
 import './Assignment.css';
 import axios from 'axios';
 import searchIcon from '../../../assets/icons/sear.png';
-
-const THIS_YEAR = new Date().getFullYear();
-const SEMESTER_TABS = [THIS_YEAR + 1].flatMap((year) => [
-    { year, semester_: 'FIRST', label: `${year} 1학기` },
-    { year, semester_: 'SECOND', label: `${year} 2학기` },
-]);
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 const POSITION_LABEL = {
     PROFESSOR: '전임 교수', INVITED: '초빙 교수', CONCURRENT: '겸임 교수',
     VISITING: '방문 교수', EMERITUS: '명예 교수',
 };
-const tabKey = (t) => `${t.year}-${t.semester_}`;
 const semesterOf = (course) => course?.course_curriculum?.curriculum?.semester;
 const masterOf = (course) => course?.course_curriculum?.master_course_id;
 const professorName = (p) => p?.user?.username || '-';
@@ -27,7 +21,8 @@ export default function Assignment() {
     const [quotas, setQuotas] = useState([]);
     const [professors, setProfessors] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState(`${THIS_YEAR + 1}-FIRST`);
+    const [activeSemesters, setActiveSemesters] = useState([]);
+    const [selectedSemesterId, setSelectedSemesterId] = useState(null);
     const [onlyUnassigned, setOnlyUnassigned] = useState(false);
     const [selectedProfessorId, setSelectedProfessorId] = useState(null);
     const [manualCourseId, setManualCourseId] = useState('');
@@ -36,21 +31,22 @@ export default function Assignment() {
     useEffect(() => {
         const fetchAll = async () => {
             try {
-                const [courseRes, assignRes, prefRes, quotaRes, profRes] = await Promise.all([
+                const [courseRes, assignRes, prefRes, quotaRes, profRes, semesterRes] = await Promise.all([
                     axios.get('/api/courses'),
                     axios.get('/api/course-assignments'),
                     axios.get('/api/course-preferences'),
                     axios.get('/api/professor-quotas'),
                     axios.get('/api/professors'),
+                    axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } }),
                 ]);
                 setCourses(courseRes.data);
                 setAssignments(assignRes.data);
                 setPreferences(prefRes.data);
                 setQuotas(quotaRes.data);
                 setProfessors(profRes.data);
-                const firstWithData = [...SEMESTER_TABS].sort((a, b) => b.year - a.year).find((t) =>
-                    courseRes.data.some((c) => semesterOf(c)?.year === t.year && semesterOf(c)?.semester_ === t.semester_));
-                if (firstWithData) setActiveTab(tabKey(firstWithData));
+                const active = sortSemestersNewestFirst(semesterRes.data.filter((semester) => semester.semester_status === 'ACTIVE'));
+                setActiveSemesters(active);
+                setSelectedSemesterId(latestActiveSemester(active)?.id ?? null);
             } catch (error) {
                 console.error('Error fetching assignments:', error);
             } finally {
@@ -60,8 +56,8 @@ export default function Assignment() {
         fetchAll();
     }, []);
 
-    const tab = SEMESTER_TABS.find((t) => tabKey(t) === activeTab);
-    const inTab = (course) => semesterOf(course)?.year === tab.year && semesterOf(course)?.semester_ === tab.semester_;
+    const tab = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
+    const inTab = (course) => semesterOf(course)?.year === tab?.year && semesterOf(course)?.semester_ === tab?.semester_;
 
     const tabCourses = courses.filter(inTab);
     const tabAssignments = assignments.filter((a) => inTab(a.course));
@@ -79,7 +75,7 @@ export default function Assignment() {
     });
     const quotaByProfessor = {};
     quotas
-        .filter((q) => q.semester?.year === tab.year && q.semester?.semester_ === tab.semester_)
+        .filter((q) => q.semester?.year === tab?.year && q.semester?.semester_ === tab?.semester_)
         .forEach((q) => { quotaByProfessor[q.professor.id] = q; });
 
     const loadOf = (professorId) => {
@@ -175,6 +171,9 @@ export default function Assignment() {
     if (loading) {
         return <div className="Container">로딩 중...</div>;
     }
+    if (!tab) {
+        return <div className="Container"><h1 className="page_title">과목 배정 관리</h1><p>활성 상태인 학기가 없습니다.</p></div>;
+    }
 
     return (
         <div className="Container">
@@ -195,20 +194,16 @@ export default function Assignment() {
             </div>
 
             <div className="tab_row">
-                <div className="semester_tabs" role="tablist" aria-label="학기">
-                    {[['FIRST', '1학기'], ['SECOND', '2학기']].map(([key, label]) => (
-                        <button
-                            key={key}
-                            type="button"
-                            role="tab"
-                            aria-selected={tab.semester_ === key}
-                            className={`semester_tab ${tab.semester_ === key ? 'active' : ''}`}
-                            onClick={() => { setActiveTab(`${tab.year}-${key}`); closePanel(); }}
-                        >
-                            {label}
-                        </button>
-                    ))}
-                </div>
+                <label className="active-semester-picker">
+                    조회 학기
+                    <select value={tab.id} disabled={saving} onChange={(event) => { setSelectedSemesterId(Number(event.target.value)); closePanel(); }}>
+                        {activeSemesters.map((semester) => (
+                            <option key={semester.id} value={semester.id}>
+                                {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 <label className="unassigned_toggle">
                     <input type="checkbox" checked={onlyUnassigned} onChange={(e) => setOnlyUnassigned(e.target.checked)} />
                     배정 없는 교수만 보기

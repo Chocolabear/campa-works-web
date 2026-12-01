@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { latestActiveSemester } from '../../../utils/semester';
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 import searchIcon from '../../../assets/icons/sear.png';
 import './CoursePreference.css';
 
@@ -28,16 +28,6 @@ function toPreferenceCourse(course) {
   };
 }
 
-const SEMESTER_TABS = [
-  ['FIRST', '1학기'],
-  ['SECOND', '2학기'],
-];
-
-const TABS = [
-  ['YEAR', '전체(1년)'],
-  ...SEMESTER_TABS,
-];
-
 function isOffered(course, semester) {
   return (
     course.offered_year === semester.year &&
@@ -50,15 +40,14 @@ export default function CoursePreference() {
   const [allCourses, setAllCourses] = useState([]);
   const [bookmarks, setBookmarks] = useState([]);
   const [pools, setPools] = useState([]);
-  const [semesters, setSemesters] = useState([]);
   const [quotas, setQuotas] = useState([]);
   const [quotaInputs, setQuotaInputs] = useState({});
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
   const [quotaError, setQuotaError] = useState('');
   const [rankedBySemester, setRankedBySemester] = useState({});
-  const [semesterId, setSemesterId] = useState(null);
-  const [activeSemester, setActiveSemester] = useState(null);
-  const [selectedSemester, setSelectedSemester] = useState('FIRST');
+  const [activeSemesters, setActiveSemesters] = useState([]);
+  const [selectedSemesterId, setSelectedSemesterId] = useState(null);
+  const [viewMode, setViewMode] = useState('TERM');
   const [semesterError, setSemesterError] = useState('');
   const [search, setSearch] = useState('');
   const [{ sortBy, descending }, setSort] = useState({ sortBy: 'grade', descending: false });
@@ -66,6 +55,9 @@ export default function CoursePreference() {
   const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const activeSemester = activeSemesters.find((row) => row.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
+  const semesterId = activeSemester?.id ?? null;
+  const preferenceKey = activeSemester ? `${activeSemester.year}-${activeSemester.semester_}` : '';
 
   useEffect(() => {
     if (!professorId) return;
@@ -96,27 +88,27 @@ export default function CoursePreference() {
         setPools(
           poolRes.data.filter((row) => row.professor.id === professorId),
         );
-        setSemesters(semesterRes.data);
-
         const myQuotas = quotaRes.data.filter(
           (row) => row.professor.id === professorId,
         );
 
         setQuotas(myQuotas);
 
-        const activeSemester = latestActiveSemester(semesterRes.data);
+        const active = sortSemestersNewestFirst(
+          semesterRes.data.filter((row) => row.semester_status === 'ACTIVE'),
+        );
+        setActiveSemesters(active);
+        const activeSemester = latestActiveSemester(active);
 
         if (!activeSemester) {
           setSemesterError('활성 학기가 없어 제출할 수 없습니다.');
           return;
         }
 
-        const id = activeSemester.id;
-
+        const activeYears = new Set(active.map((row) => row.year));
         const yearSemesters = semesterRes.data.filter(
           (row) =>
-            row.year === activeSemester.year &&
-            SEMESTER_TABS.some(([key]) => key === row.semester_),
+            activeYears.has(row.year) && SEMESTER_LABELS[row.semester_],
         );
 
         const offeredRes = await Promise.all(
@@ -132,8 +124,6 @@ export default function CoursePreference() {
         setAllCourses(
           offeredRes.flatMap((res) => res.data).map(toPreferenceCourse),
         );
-        setSelectedSemester(activeSemester.semester_);
-
         try {
           const { data: preferences } = await axios.get('/api/course-preferences', {
             params: {
@@ -146,14 +136,15 @@ export default function CoursePreference() {
 
           const savedBySemester = {};
 
-          for (const [key] of SEMESTER_TABS) {
-            const semester = { year: activeSemester.year, semester_: key };
+          for (const semester of yearSemesters) {
+            const key = `${semester.year}-${semester.semester_}`;
+            const term = { year: semester.year, semester_: semester.semester_ };
 
             savedBySemester[key] = preferences
               .filter(
                 (row) =>
                   row.professor.id === professorId &&
-                  isOffered(toPreferenceCourse(row.course), semester),
+                  isOffered(toPreferenceCourse(row.course), term),
               )
               .sort((a, b) => a.priority - b.priority)
               .map((row) => toPreferenceCourse(row.course));
@@ -161,10 +152,8 @@ export default function CoursePreference() {
 
           const inputs = {};
 
-          for (const [key] of SEMESTER_TABS) {
-            const semester = semesterRes.data.find(
-              (row) => row.year === activeSemester.year && row.semester_ === key,
-            );
+          for (const semester of yearSemesters) {
+            const key = `${semester.year}-${semester.semester_}`;
             const quota = myQuotas.find((row) => row.semester.id === semester?.id);
 
             inputs[key] = {
@@ -176,8 +165,6 @@ export default function CoursePreference() {
 
           setQuotaInputs(inputs);
           setRankedBySemester(savedBySemester);
-          setSemesterId(id);
-          setActiveSemester(activeSemester);
         } catch (error) {
           if (!controller.signal.aborted) {
             setSemesterError(
@@ -229,10 +216,8 @@ export default function CoursePreference() {
     }
   }
 
-  const isYearTab = selectedSemester === 'YEAR';
-  const tabSemester = activeSemester
-    ? { year: activeSemester.year, semester_: selectedSemester }
-    : null;
+  const isYearTab = viewMode === 'YEAR';
+  const tabSemester = activeSemester;
 
   let masterCourses = [];
 
@@ -250,7 +235,7 @@ export default function CoursePreference() {
     masterCourses = allCourses.filter((course) => isOffered(course, tabSemester));
   }
 
-  const ranked = rankedBySemester[selectedSemester] || [];
+  const ranked = rankedBySemester[preferenceKey] || [];
   const poolIds = new Set(pools.map((row) => row.master_course.id));
 
   async function togglePool(course) {
@@ -291,17 +276,15 @@ export default function CoursePreference() {
 
     setQuotaInputs((current) => ({
       ...current,
-      [selectedSemester]: {
-        ...current[selectedSemester],
+      [preferenceKey]: {
+        ...current[preferenceKey],
         [field]: value,
       },
     }));
   }
 
   async function saveQuota(input) {
-    const semester = semesters.find(
-      (row) => row.year === activeSemester.year && row.semester_ === selectedSemester,
-    );
+    const semester = activeSemester;
 
     if (!semester) {
       setMessage('해당 학기 정보가 없습니다. 관리자에게 문의해주세요.');
@@ -341,7 +324,7 @@ export default function CoursePreference() {
   }
 
   async function confirmSubmit() {
-    const input = quotaInputs[selectedSemester] || {};
+    const input = quotaInputs[preferenceKey] || {};
 
     if (!input.unknown) {
       const value = Number(input.value);
@@ -365,9 +348,7 @@ export default function CoursePreference() {
   function currentQuotaText() {
     if (!activeSemester) return '미입력';
 
-    const semester = semesters.find(
-      (row) => row.year === activeSemester.year && row.semester_ === selectedSemester,
-    );
+    const semester = activeSemester;
     const quota = quotas.find((row) => row.semester.id === semester?.id);
 
     if (!quota) return '미입력';
@@ -376,7 +357,7 @@ export default function CoursePreference() {
   }
 
   function selectTab(key) {
-    setSelectedSemester(key);
+    setViewMode(key);
     setMessage('');
   }
 
@@ -391,7 +372,7 @@ export default function CoursePreference() {
   function setRanked(update) {
     setRankedBySemester((current) => ({
       ...current,
-      [selectedSemester]: update(current[selectedSemester] || []),
+      [preferenceKey]: update(current[preferenceKey] || []),
     }));
   }
 
@@ -544,33 +525,56 @@ export default function CoursePreference() {
             {isYearTab
               ? (
                 <>
-                  2027년 1·2학기에 담당 가능한 과목을 최대 5개 선택하세요. 학기별 선호 과목 배정이 어려울 때 대체 배정 후보로 활용됩니다.
+                  {activeSemester ? `${activeSemester.year}년 전체 학기 중` : '활성 학기가 없어'} 담당 가능한 과목을 최대 5개 선택하세요. 학기별 선호 과목 배정이 어려울 때 대체 배정 후보로 활용됩니다.
                   <br />
                   선택 즉시 저장되며, 다시 클릭하면 해제됩니다.
                 </>
               )
               : '담당을 희망하는 교과목을 1~6순위로 선택하세요. 왼쪽 목록에서 과목을 클릭하면 순위에 추가됩니다.'}
           </p>
+          <label className="course-pref-semester-picker">
+            조회 학기
+            <select
+              value={activeSemester?.id ?? ''}
+              disabled={busy || activeSemesters.length === 0}
+              onChange={(event) => {
+                setSelectedSemesterId(Number(event.target.value));
+                setViewMode('TERM');
+                setMessage('');
+              }}
+            >
+              {activeSemesters.length === 0 ? (
+                <option value="">활성 학기 없음</option>
+              ) : activeSemesters.map((semester) => (
+                <option key={semester.id} value={semester.id}>
+                  {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </header>
 
-      <div className="course-pref-tabs" role="tablist" aria-label="학기">
-        {TABS.map(([key, label]) => (
+      <div className="course-pref-tabs" role="tablist" aria-label="선호도 종류">
+        {[
+          ['TERM', activeSemester ? `${activeSemester.year}년 ${SEMESTER_LABELS[activeSemester.semester_] || activeSemester.semester_} 선호도` : '학기 선호도'],
+          ['YEAR', '연간 과목풀'],
+        ].map(([key, label]) => (
           <button
             key={key}
             type="button"
             role="tab"
-            aria-selected={selectedSemester === key}
-            className={'course-pref-tab' + (selectedSemester === key ? ' active' : '')}
+            aria-selected={viewMode === key}
+            className={'course-pref-tab' + (viewMode === key ? ' active' : '')}
             disabled={busy}
             onClick={() => selectTab(key)}>
-            {activeSemester && activeSemester.year + '년 '}
             {label}
           </button>
         ))}
       </div>
 
       {message && <p className="course-pref-message" role="status">{message}</p>}
+      {semesterError && <p role="status">{semesterError}</p>}
 
       <div className="course-pref-columns">
         <section>
@@ -735,7 +739,6 @@ export default function CoursePreference() {
               선호도 제출하기
             </button>
 
-            {semesterError && <p role="status">{semesterError}</p>}
           </section>
         )}
       </div>
@@ -743,7 +746,7 @@ export default function CoursePreference() {
         <div className="course-pref-modal-overlay">
           <div className="course-pref-modal" role="dialog" aria-modal="true" aria-labelledby="quota-modal-title">
             <h2 id="quota-modal-title">
-              {activeSemester.year}년 {selectedSemester === 'FIRST' ? '1학기' : '2학기'} 담당 시수
+              {activeSemester.year}년 {SEMESTER_LABELS[activeSemester.semester_] || activeSemester.semester_} 담당 시수
             </h2>
             <p className="course-pref-description">
               이번 학기에 담당할 시수를 입력해주세요. 아직 모르시면 모름을 선택하세요.
@@ -754,13 +757,13 @@ export default function CoursePreference() {
                 type="number"
                 min="0"
                 aria-label="담당 시수"
-                value={quotaInputs[selectedSemester]?.value ?? ''}
-                disabled={quotaInputs[selectedSemester]?.unknown}
+                value={quotaInputs[preferenceKey]?.value ?? ''}
+                disabled={quotaInputs[preferenceKey]?.unknown}
                 onChange={(event) => changeQuotaInput('value', event.target.value)}/>
               <select
                 aria-label="담당 시수 단위"
-                value={quotaInputs[selectedSemester]?.type ?? 'CREDIT'}
-                disabled={quotaInputs[selectedSemester]?.unknown}
+                value={quotaInputs[preferenceKey]?.type ?? 'CREDIT'}
+                disabled={quotaInputs[preferenceKey]?.unknown}
                 onChange={(event) => changeQuotaInput('type', event.target.value)}>
                 <option value="CREDIT">학점</option>
                 <option value="HOUR">시간</option>
@@ -768,7 +771,7 @@ export default function CoursePreference() {
               <label className="course-pref-quota-unknown">
                 <input
                   type="checkbox"
-                  checked={quotaInputs[selectedSemester]?.unknown ?? false}
+                  checked={quotaInputs[preferenceKey]?.unknown ?? false}
                   onChange={(event) => changeQuotaInput('unknown', event.target.checked)}/>
                 모름
               </label>

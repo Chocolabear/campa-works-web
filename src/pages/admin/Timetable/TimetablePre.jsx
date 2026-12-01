@@ -2,9 +2,7 @@ import './TimetablePre.css';
 import { useState, useEffect } from 'react';
 import {useNavigate} from 'react-router-dom';
 import axios from 'axios';
-
-const SEMESTER_TABS = [['FIRST', '1학기'], ['SECOND', '2학기']];
-const TARGET_YEAR = new Date().getFullYear() + 1;
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 const emptySlot = () => ({ day_of_week: 'MON', start_time: '09:00', end_time: '10:15' });
 const hhmm = (time) => (time || '').slice(0, 5);
 
@@ -34,7 +32,8 @@ export default function TimetablePre() {
     const [selectedFloor, setSelectedFloor] = useState('');
     const [classrooms, setClassrooms] = useState([]);
     const [timetables, setTimetables] = useState([]);
-    const [selectedSemester, setSelectedSemester] = useState('FIRST');
+    const [activeSemesters, setActiveSemesters] = useState([]);
+    const [selectedSemesterId, setSelectedSemesterId] = useState(null);
     const [models, setModels] = useState([]);
     const [panelOpen, setPanelOpen] = useState(false);
     const [slots, setSlots] = useState([emptySlot()]);
@@ -51,14 +50,18 @@ export default function TimetablePre() {
     useEffect(() => {
         const loadAll = async () => {
             try {
-                const [classroomRes, timetableRes, modelRes] = await Promise.all([
+                const [classroomRes, timetableRes, modelRes, semesterRes] = await Promise.all([
                     axios.get('/api/classrooms'),
                     axios.get('/api/timetables'),
                     axios.get('/api/basic-timetables'),
+                    axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } }),
                 ]);
                 setClassrooms(classroomRes.data);
                 setTimetables(timetableRes.data);
                 setModels(modelRes.data);
+                const active = sortSemestersNewestFirst(semesterRes.data.filter((semester) => semester.semester_status === 'ACTIVE'));
+                setActiveSemesters(active);
+                setSelectedSemesterId(latestActiveSemester(active)?.id ?? null);
             } catch (error) {
                 console.error('Error fetching timetable data:', error);
             }
@@ -71,6 +74,8 @@ export default function TimetablePre() {
     const updateSlot = (index, field, value) => {
         setSlots((prev) => prev.map((slot, i) => (i === index ? { ...slot, [field]: value } : slot)));
     };
+
+    const currentSemester = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
 
     const handleSaveModel = async (e) => {
         e.preventDefault();
@@ -136,8 +141,8 @@ export default function TimetablePre() {
     const timetable = timetables
         .filter((item) => {
             const curriculum = item.assignment?.course?.course_curriculum?.curriculum;
-            return curriculum?.semester?.semester_ === selectedSemester &&
-                curriculum.semester.year + curriculum.grade - 1 === TARGET_YEAR;
+            return currentSemester && curriculum?.semester?.semester_ === currentSemester.semester_ &&
+                curriculum.semester.year + curriculum.grade - 1 === currentSemester.year;
         })
         .map((item) => ({
             id: item.assignment.course.id,
@@ -198,25 +203,29 @@ export default function TimetablePre() {
                     <h1>시간표 관리</h1>
                     <p>시간표를 확인하고 관리할 수 있습니다.</p>
                 </div>
+                <label className="active_semester_picker">
+                    조회 학기
+                    <select
+                        value={currentSemester?.id ?? ''}
+                        onChange={(event) => setSelectedSemesterId(Number(event.target.value))}
+                        disabled={activeSemesters.length === 0}
+                    >
+                        {activeSemesters.length === 0 ? (
+                            <option value="">활성 학기 없음</option>
+                        ) : activeSemesters.map((semester) => (
+                            <option key={semester.id} value={semester.id}>
+                                {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 <button type="button" className="model_btn" onClick={() => setPanelOpen(true)}>
                     <span>+</span>
                     기본 시간 모형
                 </button>
             </div>
 
-            <div className="semester_tabs" role="tablist" aria-label="학기">
-                {SEMESTER_TABS.map(([key, label]) => (
-                    <button
-                        key={key}
-                        type="button"
-                        role="tab"
-                        aria-selected={selectedSemester === key}
-                        className={`semester_tab ${selectedSemester === key ? 'active' : ''}`}
-                        onClick={() => setSelectedSemester(key)}>
-                            {label}
-                    </button>
-                ))}
-            </div>
+            {!currentSemester && <p role="status">활성 상태인 학기가 없습니다.</p>}
 
             <div className="semester_tabs" role="tablist" aria-label="건물">
                 {buildingNames.map((building) => (

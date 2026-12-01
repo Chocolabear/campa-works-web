@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
 import '../CoursePreference/CoursePreference.css';
-import { latestActiveSemester } from '../../../utils/semester';
-
-const SEMESTER_TABS = [
-  ['FIRST', '1학기'],
-  ['SECOND', '2학기'],
-];
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
 const CATEGORY_LABELS = {
   MAJOR_REQUIRED: '전공필수',
@@ -33,9 +28,8 @@ function isOffered(course, year, semester) {
 
 export default function ProfessorAssignment() {
   const professorId = Number(sessionStorage.getItem('professorId'));
-  const [activeSemester, setActiveSemester] = useState(null);
-  const [selectedSemester, setSelectedSemester] = useState('FIRST');
-  const [semesters, setSemesters] = useState([]);
+  const [activeSemesters, setActiveSemesters] = useState([]);
+  const [selectedSemesterId, setSelectedSemesterId] = useState(null);
   const [assignments, setAssignments] = useState([]);
   const [preferences, setPreferences] = useState([]);
   const [pools, setPools] = useState([]);
@@ -49,23 +43,22 @@ export default function ProfessorAssignment() {
     async function load() {
       try {
         const [semesterRes, assignmentRes, preferenceRes, poolRes, quotaRes] = await Promise.all([
-          axios.get('/api/semesters'),
+          axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } }),
           axios.get('/api/course-assignments'),
           axios.get('/api/course-preferences'),
           axios.get('/api/course-pools'),
           axios.get('/api/professor-quotas'),
         ]);
 
-        const activeSemester = latestActiveSemester(semesterRes.data);
+        const active = sortSemestersNewestFirst(semesterRes.data.filter((semester) => semester.semester_status === 'ACTIVE'));
+        setActiveSemesters(active);
+        const activeSemester = latestActiveSemester(active);
 
         if (!activeSemester) {
           setLoadError('활성 학기가 없습니다. 관리자에게 문의해주세요.');
           return;
         }
 
-        setActiveSemester(activeSemester);
-        setSelectedSemester(activeSemester.semester_);
-        setSemesters(semesterRes.data);
         setAssignments(
           assignmentRes.data.filter((row) => row.professor.id === professorId),
         );
@@ -88,21 +81,17 @@ export default function ProfessorAssignment() {
     load();
   }, [professorId]);
 
+  const activeSemester = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
+
   if (!professorId) return <p>교수 계정으로 로그인해주세요.</p>;
   if (loading) return <p>배정 결과를 불러오는 중입니다.</p>;
   if (loadError) return <p role="alert">{loadError}</p>;
 
-  const year = activeSemester.year;
-
   const myAssignments = assignments.filter((row) =>
-    isOffered(row.course, year, selectedSemester),
+    isOffered(row.course, activeSemester.year, activeSemester.semester_),
   );
 
-  const semester = semesters.find(
-    (row) => row.year === year && row.semester_ === selectedSemester,
-  );
-
-  const quota = quotas.find((row) => row.semester.id === semester?.id);
+  const quota = quotas.find((row) => row.semester.id === activeSemester.id);
 
   let usedCredit = 0;
   let usedHour = 0;
@@ -129,7 +118,7 @@ export default function ProfessorAssignment() {
     const preference = preferences.find(
       (row) =>
         row.course.course_curriculum.master_course_id.id === masterId &&
-        isOffered(row.course, year, selectedSemester),
+        isOffered(row.course, activeSemester.year, activeSemester.semester_),
     );
 
     if (preference) return preference.priority + '순위';
@@ -145,22 +134,18 @@ export default function ProfessorAssignment() {
           <p className="course-pref-description">
             학기별로 배정된 과목과 책임시수를 확인할 수 있습니다.
           </p>
+          <label className="professor-active-semester-picker">
+            조회 학기
+            <select value={activeSemester.id} onChange={(event) => setSelectedSemesterId(Number(event.target.value))}>
+              {activeSemesters.map((semester) => (
+                <option key={semester.id} value={semester.id}>
+                  {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </header>
-
-      <div className="course-pref-tabs" role="tablist" aria-label="학기">
-        {SEMESTER_TABS.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={selectedSemester === key}
-            className={'course-pref-tab' + (selectedSemester === key ? ' active' : '')}
-            onClick={() => setSelectedSemester(key)}>
-            {year}년 {label}
-          </button>
-        ))}
-      </div>
 
       <div className="course-pref-list-header">
         <h2>

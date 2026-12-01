@@ -44,3 +44,21 @@
   background: #333;
   border-color: #333;
 }
+.professor-dashboard-semester-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  color: #555;
+  font-size: 13px;
+}
+
+.professor-dashboard-semester-picker select {
+  min-width: 190px;
+  padding: 8px 10px;
+  border: 1px solid #c9c9c9;
+  border-radius: 3px;
+  background: #fff;
+  color: #222;
+  font: inherit;
+}

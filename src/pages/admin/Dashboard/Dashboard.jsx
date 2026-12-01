@@ -6,7 +6,7 @@ import uncheckIcon from '../../../assets/icons/uncheck.png';
 import { useNavigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { latestActiveSemester } from '../../../utils/semester';
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
 const professorlist=
 [
@@ -25,6 +25,7 @@ export default function Dashboard() {
     const [assignmentCount, setAssignmentCount] = useState(null);
     const [courseCount, setCourseCount] = useState(null);
     const [semesterLabel, setSemesterLabel] = useState('학기 현황');
+    const [activeSemesters, setActiveSemesters] = useState([]);
     const [statsError, setStatsError] = useState('');
     const [semesterId, setSemesterId] = useState(null);
     const [isGenerating, setIsGenerating] = useState(false);
@@ -38,6 +39,7 @@ export default function Dashboard() {
 
         async function fetchStats() {
             try {
+                setStatsError('');
                 const { data: users } = await axios.get('/api/users', {
                     params: { role: 'PROFESSOR' },
                     signal: controller.signal,
@@ -46,27 +48,27 @@ export default function Dashboard() {
 
                 setTotalProfessors(users.length);
 
-                const { data: semesters } = await axios.get('/api/semesters', options);
+                const { data: semesters } = await axios.get('/api/semesters', {
+                    ...options,
+                    params: { semester_status: 'ACTIVE' },
+                });
                 if (controller.signal.aborted) return;
 
-                const semester = latestActiveSemester(semesters);
+                const active = sortSemestersNewestFirst(semesters.filter((item) => item.semester_status === 'ACTIVE'));
+                setActiveSemesters(active);
+                const semester = active.find((item) => item.id === semesterId) || latestActiveSemester(active);
 
                 if (!semester) {
+                    setSemesterId(null);
                     setStatsError('활성 학기가 없습니다.');
                     return;
                 }
 
-                setSemesterId(semester.id);
-                const semesterNames = {
-                    FIRST: '1학기',
-                    SUMMER: '여름학기',
-                    SECOND: '2학기',
-                    WINTER: '겨울학기',
-                };
+                if (semester.id !== semesterId) setSemesterId(semester.id);
 
                 setSemesterLabel(
                     semester.year + '학년도 ' +
-                    semesterNames[semester.semester_] + ' 현황',
+                    (SEMESTER_LABELS[semester.semester_] || semester.semester_) + ' 현황',
                 );
 
                 const results = await Promise.allSettled([
@@ -134,7 +136,7 @@ export default function Dashboard() {
         }
         fetchStats();
         return () => controller.abort();
-    }, [statsVersion]);
+    }, [statsVersion, semesterId]);
 
     const handleNameClick = (professorId) => {
         navigate(`/dashboard/${professorId}`);
@@ -174,9 +176,31 @@ export default function Dashboard() {
 
     return (
         <div className="dashboardContainer">
-            <header className="dashboardHeader">
-                <h1 className="dashboardTitle">대시보드</h1>
-                <p className="dashboardSubtitle">{semesterLabel}</p>
+            <header className="dashboardHeader adminDashboardHeader">
+                <div>
+                    <h1 className="dashboardTitle">대시보드</h1>
+                    <p className="dashboardSubtitle">{semesterLabel}</p>
+                    <label className="dashboardSemesterPicker">
+                        조회 학기
+                        <select
+                            value={semesterId ?? ''}
+                            disabled={activeSemesters.length === 0 || isGenerating}
+                            onChange={(event) => {
+                                setSemesterId(Number(event.target.value));
+                                setGenerationAttempted(false);
+                                setGenerationMessage('');
+                            }}
+                        >
+                            {activeSemesters.length === 0 ? (
+                                <option value="">활성 학기 없음</option>
+                            ) : activeSemesters.map((semester) => (
+                                <option key={semester.id} value={semester.id}>
+                                    {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                </div>
             </header>
 
             {statsError && <p role="alert">{statsError}</p>}

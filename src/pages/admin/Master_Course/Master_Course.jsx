@@ -4,8 +4,8 @@ import * as XLSX from 'xlsx';
 import axios from 'axios';
 import downloadIcon from '../../../assets/icons/down.png';
 import searchIcon from '../../../assets/icons/sear.png';
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
-const SELECTED_YEAR = new Date().getFullYear() + 1;
 const offeredYear = (curriculum) => curriculum.semester.year + curriculum.grade - 1;
 
 const countSections = (sections) => {
@@ -20,13 +20,12 @@ const countSections = (sections) => {
     });
     return counts;
 };
-const SEMESTER_TABS = [['FIRST', '1학기'], ['SECOND', '2학기']];
 const CATEGORY_LABEL = {
     MAJOR_REQUIRED: '전공필수', MAJOR_ELECTIVE: '전공', GENERAL_ELECTIVE: '교양',
     TEACHER_EDUCATION: '교직', FREE_ELECTIVE: '일반선택',
 };
 const CATEGORY_ORDER = Object.keys(CATEGORY_LABEL);
-const SEMESTER_LABEL = { FIRST: '1학기', SECOND: '2학기' };
+const SEMESTER_LABEL = SEMESTER_LABELS;
 
 export default function Course() {
   const [searchTerm, setSearchTerm] = useState('');
@@ -34,7 +33,8 @@ export default function Course() {
   const [loading, setLoading] = useState(true);
   const fileInputRef = useRef(null);
   const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
-  const [activeSemester, setActiveSemester] = useState('FIRST');
+  const [activeSemesters, setActiveSemesters] = useState([]);
+  const [selectedSemesterId, setSelectedSemesterId] = useState(null);
   const [selectedCourseId, setSelectedCourseId] = useState(null);
   const [semesterMap, setSemesterMap] = useState({});
   const [sectionCount, setSectionCount] = useState({});
@@ -58,6 +58,9 @@ export default function Course() {
     curriculum_id: '',
     course_category: 'MAJOR_ELECTIVE',
   });
+  const currentSemester = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
+  const activeSemester = currentSemester?.semester_ || 'FIRST';
+  const selectedYear = currentSemester?.year;
 
   useLayoutEffect(() => {
     const table = tableRef.current;
@@ -106,6 +109,7 @@ export default function Course() {
     sectionCount,
     majorMap,
     activeSemester,
+    selectedYear,
     searchTerm,
     sortConfig,
   ]);
@@ -117,10 +121,11 @@ export default function Course() {
   useEffect(() => {
     const fetchCourses = async () => {
         try {
-                const [courseRes, ccRes, sectionRes] = await Promise.all([
+                const [courseRes, ccRes, sectionRes, semesterRes] = await Promise.all([
                     axios.get('/api/master-courses'),
                     axios.get('/api/course-curriculums'),
                     axios.get('/api/courses'),
+                    axios.get('/api/semesters', { params: { semester_status: 'ACTIVE' } }),
                 ]);
                 const map = {};
                 const majors = {};
@@ -143,6 +148,9 @@ export default function Course() {
                 setSemesterMap(map);
                 setSectionCount(countSections(sectionRes.data));
                 setMajorMap(majors);
+                const active = sortSemestersNewestFirst(semesterRes.data.filter((semester) => semester.semester_status === 'ACTIVE'));
+                setActiveSemesters(active);
+                setSelectedSemesterId(latestActiveSemester(active)?.id ?? null);
             } catch (error) {
                 console.error('Error fetching courses:', error);
             } finally {
@@ -153,15 +161,16 @@ export default function Course() {
     }, []);
 
 
-    const tabKey = `${SELECTED_YEAR}-${activeSemester}`;
+    const tabKey = currentSemester ? `${selectedYear}-${activeSemester}` : '';
 
     const handleCreateMinimumSections = async () => {
+        if (!currentSemester) return alert('활성 상태인 학기가 없습니다.');
         const targets = courseList.filter((course) => semesterMap[course.id]?.includes(tabKey) && !sectionCount[course.id]?.[tabKey]);
         if (targets.length === 0) {
-            alert(`${SELECTED_YEAR}년 ${SEMESTER_LABEL[activeSemester]} 개설 과목은 모두 분반이 있습니다.`);
+            alert(`${selectedYear}년 ${SEMESTER_LABEL[activeSemester]} 개설 과목은 모두 분반이 있습니다.`);
             return;
         }
-        if (!window.confirm(`${SELECTED_YEAR}년 ${SEMESTER_LABEL[activeSemester]}에 분반이 없는 ${targets.length}개 과목에 1분반을 만들까요?`)) return;
+        if (!window.confirm(`${selectedYear}년 ${SEMESTER_LABEL[activeSemester]}에 분반이 없는 ${targets.length}개 과목에 1분반을 만들까요?`)) return;
 
         setCreatingSections(true);
         const results = await Promise.allSettled(targets.map((course) => {
@@ -402,7 +411,8 @@ export default function Course() {
 
     if (
       !curriculum ||
-      offeredYear(curriculum) !== SELECTED_YEAR ||
+      !currentSemester ||
+      offeredYear(curriculum) !== selectedYear ||
       curriculum.semester.semester_ !== activeSemester
     ) {
       setRegisterError('현재 학기에 해당하는 교육과정을 선택해주세요.');
@@ -479,7 +489,7 @@ export default function Course() {
         if (!connection) throw error;
       }
 
-      const key = SELECTED_YEAR + '-' + activeSemester;
+      const key = selectedYear + '-' + activeSemester;
 
       setSemesterMap((previous) => ({
         ...previous,
@@ -564,23 +574,30 @@ export default function Course() {
             </div>
 
             <div className="tab_row">
-                <div className="semester_tabs" role="tablist" aria-label="학기">
-                    {SEMESTER_TABS.map(([key, label]) => (
-                        <button
-                            key={key}
-                            type="button"
-                            role="tab"
-                            aria-selected={activeSemester === key}
-                            className={`semester_tab ${activeSemester === key ? 'active' : ''}`}
-                            onClick={() => setActiveSemester(key)}>
-                            {label}
-                        </button>
-                    ))}
-                </div>
+                <label className="master-semester-picker">
+                    조회 학기
+                    <select
+                        value={currentSemester?.id ?? ''}
+                        disabled={activeSemesters.length === 0 || creatingSections}
+                        onChange={(event) => {
+                            setSelectedSemesterId(Number(event.target.value));
+                            setSelectedCourseId(null);
+                        }}
+                    >
+                        {activeSemesters.length === 0 ? (
+                            <option value="">활성 학기 없음</option>
+                        ) : activeSemesters.map((semester) => (
+                            <option key={semester.id} value={semester.id}>
+                                {semester.year}년 {SEMESTER_LABEL[semester.semester_] || semester.semester_}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 <button type="button" className="section_btn" onClick={handleCreateMinimumSections} disabled={creatingSections}>
                     {creatingSections ? '분반 생성 중…' : '+ 최소 1분반 생성'}
                 </button>
             </div>
+            {!currentSemester && <p role="status">활성 상태인 학기가 없습니다.</p>}
 
             <div className="table_container">
                 <table ref={tableRef} className="course_table master-course-table">
@@ -630,7 +647,7 @@ export default function Course() {
                             <td className="bcourse_code">{course.course_code || '-'}</td>
                             <td>{gradeText(course) || '-'}</td>
                             <td className="major_cell">{majorText(course) || '-'}</td>
-                            <td className="semester_cell">{['FIRST', 'SECOND'].filter((s) => semesterMap[course.id]?.includes(`${SELECTED_YEAR}-${s}`)).map((s) => SEMESTER_LABEL[s]).join('\n') || '-'}</td>
+                            <td className="semester_cell">{['FIRST', 'SUMMER', 'SECOND', 'WINTER'].filter((s) => semesterMap[course.id]?.includes(`${selectedYear}-${s}`)).map((s) => SEMESTER_LABEL[s]).join('\n') || '-'}</td>
                             <td className={sectionCount[course.id]?.[tabKey] ? '' : 'no_section'}>{sectionCount[course.id]?.[tabKey] || 0}</td>
                             <td>{`${course.credit ?? 0}-${course.lecture ?? 0}-${course.practice ?? 0}`}</td>
                             <td>{course.course_type === 'GRADUATE' ? '대학원' : course.course_type === 'UNDERGRADUATE' ? '대학' : '-'}</td>
@@ -652,7 +669,7 @@ export default function Course() {
                                     {selectedCourse.course_code} · {selectedCourse.credit}-{selectedCourse.lecture}-{selectedCourse.practice}
                                 </p>
                                 <p className="panel_subtitle">
-                                    {SELECTED_YEAR}년 {SEMESTER_LABEL[activeSemester]} · 분반 {sectionCount[selectedCourse.id]?.[tabKey] || 0}개
+                                    {selectedYear}년 {SEMESTER_LABEL[activeSemester]} · 분반 {sectionCount[selectedCourse.id]?.[tabKey] || 0}개
                                 </p>
                             </div>
                             <button type="button" className="panel_close" onClick={() => setSelectedCourseId(null)} aria-label="닫기">×</button>
@@ -799,7 +816,7 @@ export default function Course() {
                           {registerCurriculums
                             .filter(
                               (item) =>
-                                offeredYear(item) === SELECTED_YEAR &&
+                                currentSemester && offeredYear(item) === selectedYear &&
                                 item.semester.semester_ === activeSemester,
                             )
                             .map((item) => (
