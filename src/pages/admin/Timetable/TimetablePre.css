@@ -192,6 +192,13 @@
     flex-wrap: wrap;
 }
 
+.semester_row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
 .active_semester_picker {
     display: flex;
     align-items: center;
