@@ -563,7 +563,7 @@ export default function Course() {
                     type="text" className="search_input" placeholder="검색어를 입력해주세요." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
             </div>
 
-            <div className="tab_row">
+            <div className="tab_row master_tab_row">
                 <label className="master-semester-picker">
                     조회 학기
                     <select
