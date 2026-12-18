@@ -193,9 +193,20 @@
   white-space: normal;
 }
 
+.course-pref-major {
+  width: 11.5em;
+  padding: 4px 8px;
+  text-align-last: center;
+  text-overflow: ellipsis;
+}
+
 .course-pref-table tr.is-ranked,
 .course-pref-ranked-list li {
   background: #e6e6e6;
+}
+
+.course-pref-ranked-list li[data-level="GRADUATE"] {
+  background: #b9d3f0;
 }
 
 .course-pref-table tr.is-ranked,

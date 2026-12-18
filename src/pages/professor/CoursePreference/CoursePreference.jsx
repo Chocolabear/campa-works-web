@@ -28,6 +28,17 @@ function toPreferenceCourse(course) {
   };
 }
 
+const LEVEL_TABS = [
+  ['UNDERGRADUATE', '학부'],
+  ['GRADUATE', '대학원'],
+];
+
+const levelLabels = Object.fromEntries(LEVEL_TABS);
+
+function courseIdsOf(course) {
+  return course.anyMajor ? course.courseIds : [course.id];
+}
+
 function isOffered(course, semester) {
   return (
     course.offered_year === semester.year &&
@@ -39,7 +50,6 @@ export default function CoursePreference() {
   const professorId = Number(sessionStorage.getItem('professorId'));
   const [allCourses, setAllCourses] = useState([]);
   const [bookmarks, setBookmarks] = useState([]);
-  const [pools, setPools] = useState([]);
   const [quotas, setQuotas] = useState([]);
   const [quotaInputs, setQuotaInputs] = useState({});
   const [quotaModalOpen, setQuotaModalOpen] = useState(false);
@@ -47,7 +57,8 @@ export default function CoursePreference() {
   const [rankedBySemester, setRankedBySemester] = useState({});
   const [activeSemesters, setActiveSemesters] = useState([]);
   const [selectedSemesterId, setSelectedSemesterId] = useState(null);
-  const [viewMode, setViewMode] = useState('TERM');
+  const [selectedLevel, setSelectedLevel] = useState('UNDERGRADUATE');
+  const [majorChoice, setMajorChoice] = useState({});
   const [semesterError, setSemesterError] = useState('');
   const [search, setSearch] = useState('');
   const [{ sortBy, descending }, setSort] = useState({ sortBy: 'grade', descending: false });
@@ -66,15 +77,12 @@ export default function CoursePreference() {
 
     async function load() {
       try {
-        const [bookmarkRes, semesterRes, poolRes, quotaRes] = await Promise.all([
+        const [bookmarkRes, semesterRes, quotaRes] = await Promise.all([
           axios.get('/api/course-preference-bookmarks', {
             params: { professor_id: professorId },
             signal: controller.signal,
           }),
           axios.get('/api/semesters', {
-            signal: controller.signal,
-          }),
-          axios.get('/api/course-pools', {
             signal: controller.signal,
           }),
           axios.get('/api/professor-quotas', {
@@ -85,9 +93,6 @@ export default function CoursePreference() {
         if (controller.signal.aborted) return;
 
         setBookmarks(bookmarkRes.data);
-        setPools(
-          poolRes.data.filter((row) => row.professor.id === professorId),
-        );
         const myQuotas = quotaRes.data.filter(
           (row) => row.professor.id === professorId,
         );
@@ -140,14 +145,25 @@ export default function CoursePreference() {
             const key = `${semester.year}-${semester.semester_}`;
             const term = { year: semester.year, semester_: semester.semester_ };
 
-            savedBySemester[key] = preferences
-              .filter(
-                (row) =>
-                  row.professor.id === professorId &&
-                  isOffered(toPreferenceCourse(row.course), term),
-              )
-              .sort((a, b) => a.priority - b.priority)
-              .map((row) => toPreferenceCourse(row.course));
+            const rowsByPriority = new Map();
+
+            for (const row of preferences) {
+              if (
+                row.professor.id !== professorId ||
+                !isOffered(toPreferenceCourse(row.course), term)
+              ) continue;
+
+              rowsByPriority.set(row.priority, [...(rowsByPriority.get(row.priority) ?? []), row]);
+            }
+
+            savedBySemester[key] = [...rowsByPriority]
+              .sort(([a], [b]) => a - b)
+              .map(([, rows]) => {
+                const course = toPreferenceCourse(rows[0].course);
+                return rows.length > 1
+                  ? { ...course, anyMajor: true, courseIds: rows.map((row) => row.course.id) }
+                  : course;
+              });
           }
 
           const inputs = {};
@@ -216,60 +232,13 @@ export default function CoursePreference() {
     }
   }
 
-  const isYearTab = viewMode === 'YEAR';
   const tabSemester = activeSemester;
 
-  let masterCourses = [];
-
-  if (activeSemester && isYearTab) {
-    const seen = new Set();
-
-    for (const course of allCourses) {
-      if (course.offered_year !== activeSemester.year) continue;
-      if (seen.has(course.master_course_id)) continue;
-
-      seen.add(course.master_course_id);
-      masterCourses.push(course);
-    }
-  } else if (tabSemester) {
-    masterCourses = allCourses.filter((course) => isOffered(course, tabSemester));
-  }
+  const masterCourses = tabSemester
+    ? allCourses.filter(
+      (course) => isOffered(course, tabSemester) && course.course_type === selectedLevel,): [];
 
   const ranked = rankedBySemester[preferenceKey] || [];
-  const poolIds = new Set(pools.map((row) => row.master_course.id));
-
-  async function togglePool(course) {
-    if (busy) return;
-
-    const existing = pools.find(
-      (row) => row.master_course.id === course.master_course_id,
-    );
-
-    if (!existing && pools.length >= 5) {
-      setMessage('연간 과목풀은 최대 5개까지 선택할 수 있습니다.');
-      return;
-    }
-
-    setBusy(true);
-    setMessage('');
-
-    try {
-      if (existing) {
-        await axios.delete('/api/course-pools/' + existing.id);
-        setPools((rows) => rows.filter((row) => row.id !== existing.id));
-      } else {
-        const { data } = await axios.post('/api/course-pools', {
-          professor_id: professorId,
-          master_course_id: course.master_course_id,
-        });
-        setPools((rows) => [...rows, data]);
-      }
-    } catch (error) {
-      setMessage('과목 풀 저장 실패: ' + errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function changeQuotaInput(field, value) {
     setQuotaError('');
@@ -356,19 +325,6 @@ export default function CoursePreference() {
     return quota.quota_value + '학점';
   }
 
-  function selectTab(key) {
-    setViewMode(key);
-    setMessage('');
-  }
-
-  function clickCourse(course) {
-    if (isYearTab) {
-      togglePool(course);
-    } else {
-      addRank(course);
-    }
-  }
-
   function setRanked(update) {
     setRankedBySemester((current) => ({
       ...current,
@@ -378,7 +334,10 @@ export default function CoursePreference() {
 
   function addRank(course) {
     setRanked((items) => {
-      if (items.length >= 6 || items.some((item) => item.id === course.id)) {
+      if (
+        items.length >= 6 ||
+        items.some((item) => item.master_course_id === course.master_course_id)
+      ) {
         return items;
       }
       return [...items, course];
@@ -408,9 +367,20 @@ export default function CoursePreference() {
           isOffered(toPreferenceCourse(row.course), tabSemester),
       );
 
-      const changesSavedRank = saved.some(
-        (row) => ranked[row.priority - 1]?.id !== row.course.id,
-      );
+      const savedIdsByPriority = new Map();
+
+      for (const row of saved) {
+        savedIdsByPriority.set(row.priority, [
+          ...(savedIdsByPriority.get(row.priority) ?? []),
+          row.course.id,
+        ]);
+      }
+
+      const changesSavedRank = [...savedIdsByPriority].some(([priority, ids]) => {
+        const item = ranked[priority - 1];
+        const itemIds = item ? courseIdsOf(item) : [];
+        return itemIds.length !== ids.length || !ids.every((id) => itemIds.includes(id));
+      });
 
       if (changesSavedRank)
         {
@@ -418,18 +388,18 @@ export default function CoursePreference() {
           return;
         }
 
-      const savedPriorities = new Set(saved.map((row) => row.priority));
-
       for (const [index, course] of ranked.entries())
         {
           const priority = index + 1;
-          if (savedPriorities.has(priority)) continue;
+          if (savedIdsByPriority.has(priority)) continue;
 
-          await axios.post('/api/course-preferences', {
-            professor_id: professorId,
-            course_id: course.id,
-            priority,
-          });
+          for (const courseId of courseIdsOf(course)) {
+            await axios.post('/api/course-preferences', {
+              professor_id: professorId,
+              course_id: courseId,
+              priority,
+            });
+          }
           added += 1;
         }
 
@@ -455,19 +425,50 @@ export default function CoursePreference() {
     TEACHER_EDUCATION: 5,
   };
 
-  const sortInfo = new Map();
-
-  for (const course of masterCourses) {
-    sortInfo.set(course.id, {
-      grade: course.grade,
-      category: categoryOrder[course.course_category] ?? Infinity,
-    });
-  }
-
-  const rankByCourseId = new Map(ranked.map((course, index) => [course.id, index + 1]));
+  const rankedByMasterId = new Map(
+    ranked.map((course, index) => [course.master_course_id, { course, rank: index + 1 }]),
+  );
   const starredIds = new Set(bookmarks.map((row) => row.master_course.id));
 
-  const courses = masterCourses.filter((course) =>
+  const optionsByMasterId = new Map();
+
+  for (const course of masterCourses) {
+    const options = optionsByMasterId.get(course.master_course_id) ?? [];
+    options.push(course);
+    optionsByMasterId.set(course.master_course_id, options);
+  }
+
+  const courseRows = [...optionsByMasterId.values()].map((options) => {
+    options.sort((a, b) => a.major_name.localeCompare(b.major_name, 'ko'));
+
+    const masterId = options[0].master_course_id;
+    const rankedItem = rankedByMasterId.get(masterId);
+    const choice = rankedItem
+      ? (rankedItem.course.anyMajor ? 'ANY' : rankedItem.course.id)
+      : majorChoice[masterId] ?? options[0].id;
+    const selected = choice === 'ANY'
+      ? null
+      : options.find((course) => course.id === choice) ?? options[0];
+    const shown = selected ? [selected] : options;
+    const grades = [...new Set(shown.map((course) => course.grade))].sort((a, b) => a - b);
+    const categories = [
+      ...new Set(shown.map((course) => categoryOrder[course.course_category] ?? Infinity)),
+    ].sort((a, b) => a - b);
+
+    return {
+      ...options[0],
+      options,
+      choice,
+      selected,
+      rank: rankedItem?.rank ?? 0,
+      grades,
+      categories,
+      grade: grades[0],
+      category: categories[0],
+    };
+  });
+
+  const courses = courseRows.filter((course) =>
     (course.course_code + ' ' + course.course_name).toLowerCase().includes(term),
   ).sort((a, b) => {
     const aStarred = starredIds.has(a.master_course_id);
@@ -477,8 +478,8 @@ export default function CoursePreference() {
 
     if (!aStarred && sortBy !== 'name')
       {
-        const left = (sortBy === 'credit' ? a.credit : sortInfo.get(a.id)?.[sortBy]) ?? Infinity;
-        const right = (sortBy === 'credit' ? b.credit : sortInfo.get(b.id)?.[sortBy]) ?? Infinity;
+        const left = a[sortBy] ?? Infinity;
+        const right = b[sortBy] ?? Infinity;
         if (left !== right) {
           if (left === Infinity) return 1;
           if (right === Infinity) return -1;
@@ -522,15 +523,7 @@ export default function CoursePreference() {
         <div>
           <h1>과목 선호도 제출</h1>
           <p className="course-pref-description">
-            {isYearTab
-              ? (
-                <>
-                  {activeSemester ? `${activeSemester.year}년 전체 학기 중` : '활성 학기가 없어'} 담당 가능한 과목을 최대 5개 선택하세요. 학기별 선호 과목 배정이 어려울 때 대체 배정 후보로 활용됩니다.
-                  <br />
-                  선택 즉시 저장되며, 다시 클릭하면 해제됩니다.
-                </>
-              )
-              : '담당을 희망하는 교과목을 1~6순위로 선택하세요. 왼쪽 목록에서 과목을 클릭하면 순위에 추가됩니다.'}
+            담당을 희망하는 교과목을 1~6순위로 선택하세요. 왼쪽 목록에서 과목을 클릭하면 순위에 추가됩니다.
           </p>
           <label className="course-pref-semester-picker">
             조회 학기
@@ -539,7 +532,6 @@ export default function CoursePreference() {
               disabled={busy || activeSemesters.length === 0}
               onChange={(event) => {
                 setSelectedSemesterId(Number(event.target.value));
-                setViewMode('TERM');
                 setMessage('');
               }}
             >
@@ -555,19 +547,16 @@ export default function CoursePreference() {
         </div>
       </header>
 
-      <div className="course-pref-tabs" role="tablist" aria-label="선호도 종류">
-        {[
-          ['TERM', activeSemester ? `${activeSemester.year}년 ${SEMESTER_LABELS[activeSemester.semester_] || activeSemester.semester_} 선호도` : '학기 선호도'],
-          ['YEAR', '연간 과목풀'],
-        ].map(([key, label]) => (
+      <div className="course-pref-tabs" role="tablist" aria-label="과정">
+        {LEVEL_TABS.map(([key, label]) => (
           <button
             key={key}
             type="button"
             role="tab"
-            aria-selected={viewMode === key}
-            className={'course-pref-tab' + (viewMode === key ? ' active' : '')}
+            aria-selected={selectedLevel === key}
+            className={'course-pref-tab' + (selectedLevel === key ? ' active' : '')}
             disabled={busy}
-            onClick={() => selectTab(key)}>
+            onClick={() => setSelectedLevel(key)}>
             {label}
           </button>
         ))}
@@ -580,7 +569,7 @@ export default function CoursePreference() {
         <section>
           <div className="course-pref-list-header">
             <h2>
-              교과목 목록 ({term ? '검색 ' + courses.length + '개 / ' : ''}전체 {masterCourses.length}개)
+              교과목 목록 ({term ? '검색 ' + courses.length + '개 / ' : ''}전체 {courseRows.length}개)
             </h2>
             <div className="course-pref-search">
               <img src={searchIcon} alt="" />
@@ -600,6 +589,7 @@ export default function CoursePreference() {
                 <tr>
                   <th scope="col">교과목 코드</th>
                   {sortHeader('name', '교과목명')}
+                  <th scope="col">전공</th>
                   {sortHeader('grade', '학년')}
                   {sortHeader('credit', '학점', '학점-이론-실습')}
                   <th scope="col">선호도</th>
@@ -608,33 +598,55 @@ export default function CoursePreference() {
               </thead>
               <tbody>
                 {courses.map((course) => {
-                  const rank = isYearTab ? 0 : rankByCourseId.get(course.id) ?? 0;
-                  const inPool = poolIds.has(course.master_course_id);
-                  const isSelected = rank > 0 || (isYearTab && inPool);
-                  const isDisabled = isYearTab
-                    ? busy || (!inPool && pools.length >= 5)
-                    : busy || rank > 0 || ranked.length >= 6;
+                  const { rank, grades, categories } = course;
+                  const isSelected = rank > 0;
+                  const isDisabled = busy || rank > 0 || ranked.length >= 6;
                   const isStarred = starredIds.has(course.master_course_id);
-                  const { grade, category } = sortInfo.get(course.id) ?? {};
 
                   return (
-                    <tr key={course.id} className={isSelected ? 'is-ranked' : ''}>
+                    <tr key={course.master_course_id} className={isSelected ? 'is-ranked' : ''}>
                       <td className="course-pref-code">{course.course_code}</td>
                       <td>
                         <button
                           type="button"
                           className="course-pref-course course-pref-name"
                           disabled={isDisabled}
-                          onClick={() => clickCourse(course)}>
+                          onClick={() => addRank(course.selected ?? {
+                            ...course.options[0],
+                            anyMajor: true,
+                            courseIds: course.options.map((option) => option.id),
+                          })}>
                           <strong>
                             {course.course_name}
                             {rank > 0 && <span className="course-pref-rank-label">{rank}순위</span>}
-                            {isYearTab && inPool && <span className="course-pref-rank-label">선택됨</span>}
                           </strong>
                           {course.course_en_name && <small lang="en">{course.course_en_name}</small>}
                         </button>
                       </td>
-                      <td>{Number.isFinite(grade) ? grade + '학년' : '—'}</td>
+                      <td>
+                        {course.options.length === 1 ? course.options[0].major_name : (
+                          <select
+                            className="course-pref-major"
+                            aria-label={course.course_name + ' 전공'}
+                            value={course.choice}
+                            disabled={busy || rank > 0}
+                            onChange={(event) => setMajorChoice((current) => ({
+                              ...current,
+                              [course.master_course_id]:
+                                event.target.value === 'ANY' ? 'ANY' : Number(event.target.value),
+                            }))}>
+                            <option value="ANY">전공 무관</option>
+                            {course.options.map((option) => (
+                              <option key={option.id} value={option.id}>{option.major_name}</option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td>
+                        {course.course_type === 'GRADUATE'
+                          ? '대학원'
+                          : grades.every(Number.isFinite) ? grades.join('·') + '학년' : '—'}
+                      </td>
                       <td title="학점-이론-실습">{course.credit}-{course.lecture}-{course.practice}</td>
                       <td>
                         <button
@@ -648,8 +660,8 @@ export default function CoursePreference() {
                         </button>
                       </td>
                       <td>
-                        <span className="course-pref-category" data-category={category}>
-                          {categoryLabels[category] ?? '미분류'}
+                        <span className="course-pref-category" data-category={categories[0]}>
+                          {categories.map((key) => categoryLabels[key] ?? '미분류').join('/')}
                         </span>
                       </td>
                     </tr>
@@ -660,87 +672,57 @@ export default function CoursePreference() {
           </div>
         </section>
 
-        {isYearTab ? (
-          <section>
-            <div className="course-pref-list-header">
-              <h2>과목 풀 ({pools.length}/5)</h2>
-            </div>
+        <section>
+          <p className="course-pref-quota-current">
+            담당 시수: <strong>{currentQuotaText()}</strong>
+            <small>제출할 때 수정하거나, 설정에서 바꿀 수 있습니다.</small>
+          </p>
 
-            {!pools.length && <p>왼쪽 목록에서 담당 가능한 과목을 선택해주세요.</p>}
-            <ol className="course-pref-list course-pref-ranked-list">
-              {pools.map((row) => {
-                const master = row.master_course;
+          <div className="course-pref-list-header">
+            <h2>선호도 순위</h2>
+          </div>
 
-                return (
-                  <li key={row.id}>
-                    <div className="course-pref-ranked-course">
-                      <strong>{master.course_name}</strong>
-                      <small>
-                        {master.course_code} ·{' '}
-                        <span title="학점-이론-실습">
-                          {master.credit}-{master.lecture}-{master.practice}
-                        </span>
-                      </small>
-                    </div>
-                    <button
-                      type="button"
-                      className="course-pref-remove"
-                      aria-label={master.course_name + ' 과목 풀에서 삭제'}
-                      disabled={busy}
-                      onClick={() => togglePool({ master_course_id: master.id })}>
-                      ×
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        ) : (
-          <section>
-            <p className="course-pref-quota-current">
-              담당 시수: <strong>{currentQuotaText()}</strong>
-              <small>제출할 때 수정하거나, 설정에서 바꿀 수 있습니다.</small>
-            </p>
+          {!ranked.length && <p>왼쪽 목록에서 과목을 선택해주세요.</p>}
+          <ol className="course-pref-list course-pref-ranked-list">
+            {ranked.map((course, index) => (
+              <li key={course.id} data-level={course.course_type}>
+                <span className="course-pref-number">{index + 1}</span>
+                <div className="course-pref-ranked-course">
+                  <strong>{course.course_name}</strong>
+                  <small>
+                    {course.course_code} {levelLabels[course.course_type] ?? '—'}{' '}
+                    {course.anyMajor
+                      ? '전공 무관'
+                      : [
+                        course.major_name,
+                        categoryLabels[categoryOrder[course.course_category]] ?? '미분류',
+                        course.course_type !== 'GRADUATE' &&
+                          (Number.isFinite(course.grade) ? course.grade + '학년' : '—'),
+                      ].filter(Boolean).join(' ')}{' '}
+                    <span title="학점-이론-실습">{course.credit}-{course.lecture}-{course.practice}</span>
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="course-pref-remove"
+                  aria-label={course.course_name + ' 순위에서 삭제'}
+                  disabled={busy}
+                  onClick={() => removeRank(course.id)}>
+                  ×
+                </button>
+              </li>
+            ))}
+          </ol>
 
-            <div className="course-pref-list-header">
-              <h2>선호도 순위</h2>
-            </div>
+          <button
+            type="button"
+            className="course-pref-submit"
+            disabled={busy || !semesterId || !ranked.length}
+            onClick={openSubmitModal}>
+            선호도 제출하기
+          </button>
 
-            {!ranked.length && <p>왼쪽 목록에서 과목을 선택해주세요.</p>}
-            <ol className="course-pref-list course-pref-ranked-list">
-              {ranked.map((course, index) => (
-                <li key={course.id}>
-                  <span className="course-pref-number">{index + 1}</span>
-                  <div className="course-pref-ranked-course">
-                    <strong>{course.course_name}</strong>
-                    <small>
-                      {course.course_code} · {categoryLabels[sortInfo.get(course.id)?.category] ?? '미분류'} ·{' '}
-                      {Number.isFinite(sortInfo.get(course.id)?.grade) ? sortInfo.get(course.id).grade + '학년' : '—'} ·{' '}
-                      <span title="학점-이론-실습">{course.credit}-{course.lecture}-{course.practice}</span>
-                    </small>
-                  </div>
-                  <button
-                    type="button"
-                    className="course-pref-remove"
-                    aria-label={course.course_name + ' 순위에서 삭제'}
-                    disabled={busy}
-                    onClick={() => removeRank(course.id)}>
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ol>
-
-            <button
-              type="button"
-              className="course-pref-submit"
-              disabled={busy || !semesterId || !ranked.length}
-              onClick={openSubmitModal}>
-              선호도 제출하기
-            </button>
-
-          </section>
-        )}
+        </section>
       </div>
       {quotaModalOpen && (
         <div className="course-pref-modal-overlay">
