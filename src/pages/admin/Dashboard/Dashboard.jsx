@@ -144,9 +144,11 @@ export default function Dashboard() {
 
     const handleGenerate = async () => {
         if (!semesterId || isGenerating || generationAttempted) return;
+        const semester = activeSemesters.find((item) => item.id === semesterId);
+        if (!semester) return;
 
         const confirmed = window.confirm(
-            semesterLabel + '\n과목 개설, 교수 배정, 시간표 생성을 실행할까요?',
+            semesterLabel + '\n강의 생성, 교수 배정, 시간표 생성을 순서대로 실행할까요?\n이미 생성된 강의나 배정이 있으면 그 단계는 건너뜁니다.',
         );
         if (!confirmed) return;
 
@@ -154,10 +156,38 @@ export default function Dashboard() {
         setGenerationAttempted(true);
         setGenerationMessage('');
 
-        try {
-            await axios.post('/api/timetables/auto/' + semesterId);
+        const offeredIn = (course) => {
+            const curriculum = course.course_curriculum.curriculum;
+            return curriculum.semester.year + curriculum.grade - 1 === semester.year &&
+                curriculum.semester.semester_ === semester.semester_;
+        };
+        const steps = [];
+        let step = '강의 생성';
 
-            setGenerationMessage('과목 배정 및 시간표 생성을 완료했습니다.');
+        try {
+            const { data: offered } = await axios.get('/api/courses/offered/' + semesterId);
+            if (offered.length > 0) {
+                steps.push(`강의 생성: 이미 ${offered.length}개가 있어 건너뜀`);
+            } else {
+                const { data } = await axios.post('/api/courses/auto/' + semesterId);
+                steps.push(`강의 생성: ${data.length}개 생성`);
+            }
+
+            step = '교수 배정';
+            const { data: assignments } = await axios.get('/api/course-assignments');
+            const existing = assignments.filter((row) => offeredIn(row.course)).length;
+            if (existing > 0) {
+                steps.push(`교수 배정: 이미 ${existing}건이 있어 건너뜀`);
+            } else {
+                await axios.post('/api/course-assignments/auto/' + semesterId);
+                steps.push('교수 배정: 완료');
+            }
+
+            step = '시간표 생성';
+            await axios.post('/api/timetables/auto/' + semesterId);
+            steps.push('시간표 생성: 완료');
+
+            setGenerationMessage(steps.join('\n'));
         } catch (error) {
             const body = error.response?.data;
             const message = typeof body === 'string'
@@ -165,7 +195,7 @@ export default function Dashboard() {
                 : body?.message || error.message;
 
             setGenerationMessage(
-                '생성 요청 실패: ' + message +
+                [...steps, `${step} 실패: ${message}`].join('\n') +
                 '\n일부 데이터가 저장됐을 수 있으니 결과를 확인해주세요.',
             );
         } finally {
@@ -260,11 +290,11 @@ export default function Dashboard() {
                             ? '생성 중…'
                             : generationAttempted
                                 ? '실행 요청됨'
-                                : '과목 배정 및 시간표 생성'}
+                                : '강의·배정·시간표 생성'}
                     </span>
                 </span>
                 <span className="quickActionDesc">
-                    과목 개설부터 교수 배정, 시간표 생성까지 자동으로 실행합니다.
+                    강의 생성, 교수 배정, 시간표 생성을 순서대로 자동 실행합니다.
                 </span>
             </button>
         </div>
