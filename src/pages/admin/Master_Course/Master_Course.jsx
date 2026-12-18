@@ -163,30 +163,21 @@ export default function Course() {
 
     const tabKey = currentSemester ? `${selectedYear}-${activeSemester}` : '';
 
-    const handleCreateMinimumSections = async () => {
+    const semesterText = `${selectedYear}년 ${SEMESTER_LABEL[activeSemester]}`;
+    const existingCourseCount = Object.values(sectionCount).reduce((sum, counts) => sum + (counts[tabKey] || 0), 0);
+
+    const handleAutoCreateCourses = async () => {
         if (!currentSemester) return alert('활성 상태인 학기가 없습니다.');
-        const targets = courseList.filter((course) => semesterMap[course.id]?.includes(tabKey) && !sectionCount[course.id]?.[tabKey]);
-        if (targets.length === 0) {
-            alert(`${selectedYear}년 ${SEMESTER_LABEL[activeSemester]} 개설 과목은 모두 분반이 있습니다.`);
-            return;
-        }
-        if (!window.confirm(`${selectedYear}년 ${SEMESTER_LABEL[activeSemester]}에 분반이 없는 ${targets.length}개 과목에 1분반을 만들까요?`)) return;
+        if (existingCourseCount > 0) return alert(`${semesterText}에 이미 강의 ${existingCourseCount}개가 있습니다.`);
+        if (!window.confirm(`${semesterText} 커리큘럼으로 강의를 자동 생성할까요?`)) return;
 
         setCreatingSections(true);
-        const results = await Promise.allSettled(targets.map((course) => {
-            const entries = [...(majorMap[course.id]?.[tabKey] || [])]
-                .sort((x, y) => (x.category === 'MAJOR_REQUIRED' ? 0 : 1) - (y.category === 'MAJOR_REQUIRED' ? 0 : 1) || x.grade - y.grade);
-            return axios.post('/api/courses', {
-                course_curriculum_id: entries[0].ccId,
-                course_description: null,
-                language: 'KOREAN',
-                section_number: 1,
-                capacity: course.lecture > course.practice ? 60 : 70,
-                participant: 0,
-            });
-        }));
-        const failed = results.filter((result) => result.status === 'rejected').length;
-
+        try {
+            const { data } = await axios.post(`/api/courses/auto/${currentSemester.id}`);
+            alert(`강의 ${data.length}개를 생성했습니다.`);
+        } catch (error) {
+            alert('강의 자동 생성 실패\n' + (error.response?.data?.message || error.message));
+        }
         try {
             const refreshed = await axios.get('/api/courses');
             setSectionCount(countSections(refreshed.data));
@@ -194,7 +185,6 @@ export default function Course() {
             console.error('Error refreshing sections:', error);
         }
         setCreatingSections(false);
-        alert(`분반 생성 ${targets.length - failed}건` + (failed ? `, 실패 ${failed}건` : ''));
     };
 
     const filteredCourses = courseList.filter(
@@ -593,8 +583,13 @@ export default function Course() {
                         ))}
                     </select>
                 </label>
-                <button type="button" className="section_btn" onClick={handleCreateMinimumSections} disabled={creatingSections}>
-                    {creatingSections ? '분반 생성 중…' : '+ 최소 1분반 생성'}
+                <button
+                    type="button"
+                    className="section_btn"
+                    onClick={handleAutoCreateCourses}
+                    disabled={!currentSemester || creatingSections || existingCourseCount > 0}
+                    title={existingCourseCount > 0 ? `이미 강의 ${existingCourseCount}개가 있습니다.` : undefined}>
+                    {creatingSections ? '강의 생성 중…' : existingCourseCount > 0 ? `강의 생성됨 (${existingCourseCount}개)` : '+ 강의 자동 생성'}
                 </button>
             </div>
             {!currentSemester && <p role="status">활성 상태인 학기가 없습니다.</p>}
