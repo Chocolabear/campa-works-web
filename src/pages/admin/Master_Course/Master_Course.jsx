@@ -521,7 +521,7 @@ export default function Course() {
         course_category: 'MAJOR_ELECTIVE',
       });
 
-      alert('과목을 등록했습니다. 분반은 최소 1분반 생성 버튼으로 추가해주세요.');
+      alert('과목을 등록했습니다. 분반은 강의 자동 생성 버튼으로 추가해주세요.');
     } catch (error) {
       setRegisterError(
         '등록 실패: ' +
