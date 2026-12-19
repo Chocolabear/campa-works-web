@@ -4,7 +4,7 @@ import checkedIcon from '../../../assets/icons/check.png';
 import uncheckedIcon from '../../../assets/icons/uncheck.png';
 import searchIcon from '../../../assets/icons/sear.png';
 import axios from 'axios';
-import { latestActiveSemester } from '../../../utils/semester';
+import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 
 const formatPosition = (position) => {
     switch (position) {
@@ -23,6 +23,32 @@ const formatPosition = (position) => {
     }
 };
 
+const COURSE_TYPE_LABELS = {
+    UNDERGRADUATE: '학부',
+    GRADUATE: '대학원',
+};
+
+const groupHistory = (assignments) => {
+    const groups = new Map();
+    assignments.forEach((assignment) => {
+        const curriculum = assignment.course.course_curriculum.curriculum;
+        const year = curriculum.semester.year + curriculum.grade - 1;
+        const semester_ = curriculum.semester.semester_;
+        const key = `${year}-${semester_}`;
+        if (!groups.has(key)) groups.set(key, { key, year, semester_, items: [] });
+        groups.get(key).items.push(assignment);
+    });
+    return sortSemestersNewestFirst([...groups.values()]).map((group) => ({
+        ...group,
+        items: group.items.sort((a, b) =>
+            a.course.course_curriculum.master_course_id.course_name.localeCompare(b.course.course_curriculum.master_course_id.course_name, 'ko') ||
+            a.course.section_number - b.course.section_number),
+    }));
+};
+
+const isBefore = (a, b) =>
+    (a.year !== b.year || a.semester_ !== b.semester_) && sortSemestersNewestFirst([a, b])[0] === b;
+
 const POSITION_ORDER = [
     'PROFESSOR',
     'INVITED',
@@ -37,6 +63,9 @@ export default function Professor() {
     const [searchTerm, setSearchTerm] = useState('');
     const [sortConfig, setSortConfig] = useState({ key: null, direction: 'asc' });
     const [onlyUnsubmitted, setOnlyUnsubmitted] = useState(false);
+    const [selectedRowId, setSelectedRowId] = useState(null);
+    const [historyByProfessor, setHistoryByProfessor] = useState({});
+    const [historyCutoff, setHistoryCutoff] = useState(null);
 
         useEffect(() => {
         const fetchProfessors = async () => {
@@ -77,6 +106,7 @@ export default function Professor() {
                     ]);
 
                     const activeSemester = latestActiveSemester(semestersRes.data);
+                    setHistoryCutoff(sortSemestersNewestFirst(semestersRes.data.filter((semester) => semester.semester_status === 'ACTIVE')).at(-1) || null);
                     if (!activeSemester) return;
 
                     const submittedProfessorIds = new Set(
@@ -114,6 +144,34 @@ export default function Professor() {
     if (loading) {
         return <div className="Container">로딩 중...</div>;
     }
+
+    const openHistory = async (row) => {
+        setSelectedRowId(row.id);
+        const professorId = row.professorId;
+        if (!professorId) return;
+        const cached = historyByProfessor[professorId];
+        if (cached && cached.status !== 'error') return;
+
+        setHistoryByProfessor((prev) => ({ ...prev, [professorId]: { status: 'loading' } }));
+        try {
+            const { data } = await axios.get('/api/course-assignments', {
+                params: { professor_id: professorId },
+            });
+            setHistoryByProfessor((prev) => ({
+                ...prev,
+                [professorId]: { status: 'done', groups: groupHistory(data.filter((row) => row.professor.id === professorId)) },
+            }));
+        } catch (error) {
+            console.error('Error fetching professor history:', error);
+            setHistoryByProfessor((prev) => ({ ...prev, [professorId]: { status: 'error' } }));
+        }
+    };
+
+    const closeHistory = () => setSelectedRowId(null);
+
+    const selectedRow = professorList.find((row) => row.id === selectedRowId);
+    const selectedHistory = selectedRow?.professorId ? historyByProfessor[selectedRow.professorId] : null;
+    const pastGroups = selectedHistory?.groups?.filter((group) => !historyCutoff || isBefore(group, historyCutoff)) || [];
 
     const handleSort = (key) => {
         setSortConfig((prev) => ({
@@ -208,7 +266,13 @@ export default function Professor() {
                     <tbody>
                         {sortedList.length > 0 ? (
                             sortedList.map((row, index) => (
-                                <tr key={row.id}>
+                                <tr
+                                    key={row.id}
+                                    className={`clickable_row ${selectedRowId === row.id ? 'selected' : ''}`}
+                                    onClick={() => openHistory(row)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHistory(row); } }}
+                                    tabIndex={0}
+                                >
                                     <td className="col_id">{String(index + 1).padStart(2, '0')}</td>
                                     <td className="col_professor_info">
                                         <div className="col_name">{row.user?.username}</div>
@@ -239,6 +303,56 @@ export default function Professor() {
                     </tbody>
                 </table>
             </div>
+
+            {selectedRow && <div className="panel_overlay" onClick={closeHistory} />}
+            <aside className={`side_panel ${selectedRow ? 'open' : ''}`} aria-hidden={!selectedRow}>
+                {selectedRow && (
+                    <>
+                        <div className="panel_header">
+                            <div>
+                                <h2>{selectedRow.user?.username}</h2>
+                                <p className="panel_subtitle">
+                                    {formatPosition(selectedRow.position)} · {historyCutoff
+                                        ? `${historyCutoff.year}년 ${SEMESTER_LABELS[historyCutoff.semester_] || historyCutoff.semester_} 이전 담당 과목`
+                                        : '담당 과목 이력'}
+                                </p>
+                            </div>
+                            <button type="button" className="panel_close" onClick={closeHistory} aria-label="닫기">×</button>
+                        </div>
+
+                        {!selectedRow.professorId ? (
+                            <p className="panel_empty">교수 정보가 등록되지 않아 담당 이력이 없습니다.</p>
+                        ) : !selectedHistory || selectedHistory.status === 'loading' ? (
+                            <p className="panel_empty">담당 이력을 불러오는 중입니다.</p>
+                        ) : selectedHistory.status === 'error' ? (
+                            <p className="panel_empty" role="alert">담당 이력을 불러오지 못했습니다. 다시 열면 재시도합니다.</p>
+                        ) : pastGroups.length === 0 ? (
+                            <p className="panel_empty">이전 학기에 담당했던 과목이 없습니다.</p>
+                        ) : (
+                            pastGroups.map((group) => (
+                                <section key={group.key} className="panel_section">
+                                    <h3>{group.year}년 {SEMESTER_LABELS[group.semester_] || group.semester_} ({group.items.length})</h3>
+                                    <ul className="item_list">
+                                        {group.items.map((assignment) => {
+                                            const master = assignment.course.course_curriculum.master_course_id;
+                                            return (
+                                                <li key={assignment.id}>
+                                                    <div>
+                                                        <span className="item_name">{master.course_name} {assignment.course.section_number}분반</span>
+                                                        <span className="item_meta">
+                                                            {COURSE_TYPE_LABELS[master.course_type] || master.course_type} · {master.course_code} · {master.credit}학점
+                                                        </span>
+                                                    </div>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                </section>
+                            ))
+                        )}
+                    </>
+                )}
+            </aside>
         </div>
     );
 }

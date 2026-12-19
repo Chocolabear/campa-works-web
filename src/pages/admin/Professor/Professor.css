@@ -134,3 +134,7 @@
   color: #555;
   cursor: pointer;
 }
+
+.professor_table tbody tr.selected {
+    background-color: #f0f0f0;
+}
