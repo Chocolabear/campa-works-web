@@ -93,6 +93,7 @@ export default function TimetablePre() {
     const [selectedFloor, setSelectedFloor] = useState('');
     const [classrooms, setClassrooms] = useState([]);
     const [timetables, setTimetables] = useState([]);
+    const [generating, setGenerating] = useState(false);
     const [activeSemesters, setActiveSemesters] = useState([]);
     const [selectedSemesterId, setSelectedSemesterId] = useState(null);
     const [models, setModels] = useState([]);
@@ -230,6 +231,25 @@ export default function TimetablePre() {
         if (failed.length > 0) alert('모형 등록 실패\n' + failed.join('\n'));
     };
 
+    const handleAutoTimetable = async () => {
+        const label = `${currentSemester.year}년 ${SEMESTER_LABELS[currentSemester.semester_] || currentSemester.semester_}`;
+        if (!window.confirm(`${label} 시간표를 자동 생성할까요?\n이미 시간표가 있는 배정은 건너뜁니다.`)) return;
+        setGenerating(true);
+        try {
+            await axios.post(`/api/timetables/auto/${currentSemester.id}`);
+            alert('시간표를 생성했습니다.');
+        } catch (error) {
+            alert('시간표 자동 생성 실패\n' + (error.response?.data?.message || error.message));
+        }
+        try {
+            const { data } = await axios.get('/api/timetables');
+            setTimetables(data);
+        } catch (error) {
+            console.error('Error refreshing timetables:', error);
+        }
+        setGenerating(false);
+    };
+
     const handleDeleteModel = async (model) => {
         if (!window.confirm(`모형 #${model.id}을 삭제할까요?`)) return;
         try {
@@ -332,12 +352,19 @@ export default function TimetablePre() {
                     <h1>시간표 관리</h1>
                     <p>시간표를 확인하고 관리할 수 있습니다.</p>
                 </div>
+                <button type="button" className="model_btn" onClick={() => setPanelOpen(true)}>
+                    <span>+</span>
+                    기본 시간 모형
+                </button>
+            </div>
+
+            <div className="semester_row">
                 <label className="active_semester_picker">
                     조회 학기
                     <select
                         value={currentSemester?.id ?? ''}
                         onChange={(event) => setSelectedSemesterId(Number(event.target.value))}
-                        disabled={activeSemesters.length === 0}
+                        disabled={activeSemesters.length === 0 || generating}
                     >
                         {activeSemesters.length === 0 ? (
                             <option value="">활성 학기 없음</option>
@@ -348,9 +375,8 @@ export default function TimetablePre() {
                         ))}
                     </select>
                 </label>
-                <button type="button" className="model_btn" onClick={() => setPanelOpen(true)}>
-                    <span>+</span>
-                    기본 시간 모형
+                <button type="button" className="model_btn outline" onClick={handleAutoTimetable} disabled={!currentSemester || generating}>
+                    {generating ? '시간표 생성 중…' : '시간표 자동 생성'}
                 </button>
             </div>
 

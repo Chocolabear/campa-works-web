@@ -27,6 +27,7 @@ export default function Assignment() {
     const [selectedProfessorId, setSelectedProfessorId] = useState(null);
     const [manualCourseId, setManualCourseId] = useState('');
     const [saving, setSaving] = useState(false);
+    const [autoAssigning, setAutoAssigning] = useState(false);
 
     useEffect(() => {
         const fetchAll = async () => {
@@ -136,6 +137,27 @@ export default function Assignment() {
         setAssignments((await axios.get('/api/course-assignments')).data);
     };
 
+    const offeredInTab = (course) => {
+        const curriculum = course?.course_curriculum?.curriculum;
+        return curriculum?.semester?.year + curriculum?.grade - 1 === tab?.year && curriculum?.semester?.semester_ === tab?.semester_;
+    };
+    const offeredAssignmentCount = assignments.filter((a) => offeredInTab(a.course)).length;
+
+    const autoAssign = async () => {
+        const label = `${tab.year}년 ${SEMESTER_LABELS[tab.semester_] || tab.semester_}`;
+        if (offeredAssignmentCount > 0) return alert(`${label}에 이미 배정 ${offeredAssignmentCount}건이 있습니다.`);
+        if (!window.confirm(`${label} 교수 배정을 선호도 기준으로 자동 실행할까요?`)) return;
+        setAutoAssigning(true);
+        try {
+            await axios.post(`/api/course-assignments/auto/${tab.id}`);
+            await refreshAssignments();
+            alert('교수 배정을 완료했습니다.');
+        } catch (error) {
+            alert('교수 배정 자동 실행 실패\n' + (error.response?.data?.message || error.message));
+        }
+        setAutoAssigning(false);
+    };
+
     const assign = async (courseId) => {
         if (!selectedProfessor || !courseId) return;
         setSaving(true);
@@ -182,9 +204,6 @@ export default function Assignment() {
                     <h1 className="page_title">과목 배정 관리</h1>
                     <p className="page_subtitle">교수별로 학기 담당 분반을 배정하는 페이지입니다.</p>
                 </div>
-                <div className="assign_summary">
-                    분반 배정 <strong>{assignedCourseCount}</strong> / {tabCourses.length}
-                </div>
             </div>
 
             <div className="search_container">
@@ -194,20 +213,35 @@ export default function Assignment() {
             </div>
 
             <div className="tab_row">
-                <label className="active-semester-picker">
-                    조회 학기
-                    <select value={tab.id} disabled={saving} onChange={(event) => { setSelectedSemesterId(Number(event.target.value)); closePanel(); }}>
-                        {activeSemesters.map((semester) => (
-                            <option key={semester.id} value={semester.id}>
-                                {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
-                            </option>
-                        ))}
-                    </select>
-                </label>
-                <label className="unassigned_toggle">
-                    <input type="checkbox" checked={onlyUnassigned} onChange={(e) => setOnlyUnassigned(e.target.checked)} />
-                    배정 없는 교수만 보기
-                </label>
+                <div className="semester_actions">
+                    <label className="active-semester-picker">
+                        조회 학기
+                        <select value={tab.id} disabled={saving || autoAssigning} onChange={(event) => { setSelectedSemesterId(Number(event.target.value)); closePanel(); }}>
+                            {activeSemesters.map((semester) => (
+                                <option key={semester.id} value={semester.id}>
+                                    {semester.year}년 {SEMESTER_LABELS[semester.semester_] || semester.semester_}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <button
+                        type="button"
+                        className="auto_assign_btn"
+                        onClick={autoAssign}
+                        disabled={saving || autoAssigning || offeredAssignmentCount > 0}
+                        title={offeredAssignmentCount > 0 ? `이미 배정 ${offeredAssignmentCount}건이 있습니다.` : undefined}>
+                        {autoAssigning ? '배정 중…' : offeredAssignmentCount > 0 ? `배정 완료 (${offeredAssignmentCount}건)` : '교수 배정 자동 실행'}
+                    </button>
+                </div>
+                <div className="assign_side">
+                    <div className="assign_summary">
+                        분반 배정 <strong>{assignedCourseCount}</strong> / {tabCourses.length}
+                    </div>
+                    <label className="unassigned_toggle">
+                        <input type="checkbox" checked={onlyUnassigned} onChange={(e) => setOnlyUnassigned(e.target.checked)} />
+                        배정 없는 교수만 보기
+                    </label>
+                </div>
             </div>
 
             <div className="table_container">
