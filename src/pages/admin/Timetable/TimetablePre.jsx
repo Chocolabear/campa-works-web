@@ -36,25 +36,35 @@ const toMin = (time) => { const [h, m] = time.split(':').map(Number); return h *
 
 const layoutBlocks = (blocks) => {
     const sorted = [...blocks].sort((a, b) => a.start - b.start || b.end - a.end);
-    let cluster = [];
+    const clusters = [];
     let clusterEnd = -1;
-    let laneEnds = [];
-    const close = () => cluster.forEach((block) => { block.lanes = laneEnds.length; });
     sorted.forEach((block) => {
-        if (block.start >= clusterEnd) {
-            close();
-            cluster = [];
-            laneEnds = [];
-        }
-        const lane = laneEnds.findIndex((end) => end <= block.start);
-        block.lane = lane === -1 ? laneEnds.length : lane;
-        laneEnds[block.lane] = block.end;
-        cluster.push(block);
+        if (block.start >= clusterEnd) clusters.push([]);
+        clusters.at(-1).push(block);
         clusterEnd = Math.max(clusterEnd, block.end);
     });
-    close();
+
+    clusters.forEach((cluster) => {
+        const lanes = [];
+        const bySize = [...cluster].sort((a, b) => a.size - b.size || a.start - b.start);
+        bySize.forEach((block) => {
+            let lane = lanes.findIndex((laneBlocks) =>
+                laneBlocks.every((other) => other.end <= block.start || other.start >= block.end));
+            if (lane === -1) {
+                lanes.push([]);
+                lane = lanes.length - 1;
+            }
+            lanes[lane].push(block);
+            block.lane = lane;
+        });
+        cluster.forEach((block) => {
+            block.lanes = lanes.length;
+        });
+    });
     return sorted;
 };
+
+const MODEL_LABELS = { 180: 'B', 240: 'A' };
 
 const modelColor = (id) => `hsl(${(id * 137.5) % 360}, 60%, 82%)`;
 
@@ -98,6 +108,8 @@ export default function TimetablePre() {
     const [selectedSemesterId, setSelectedSemesterId] = useState(null);
     const [models, setModels] = useState([]);
     const [panelOpen, setPanelOpen] = useState(false);
+    const [panelTab, setPanelTab] = useState('view');
+    const [hoveredModel, setHoveredModel] = useState(null);
     const [cellColors, setCellColors] = useState({});
     const [activeColor, setActiveColor] = useState(0);
     const [colors, setColors] = useState(MODEL_COLORS);
@@ -172,6 +184,28 @@ export default function TimetablePre() {
         return mode;
     };
 
+    const handleCellPointerDown = (e, key) => {
+        e.preventDefault();
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        dragPaint.current = startPaint(key);
+    };
+
+    const handleCellPointerEnter = (key) => {
+        if (dragPaint.current !== null) paintCell(key, dragPaint.current);
+    };
+
+    const handleCellHover = (e, dayKey, time, editable) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const x = (e.clientX - rect.left) / rect.width;
+        const minute = toMin(time);
+        const block = dayBlocks(dayKey, editable).find((b) => {
+            if (!b.registered) return false;
+            if (minute < b.start || minute >= b.end) return false;
+            return x >= b.lane / b.lanes && x < (b.lane + 1) / b.lanes;
+        });
+        setHoveredModel(block?.modelId ?? null);
+    };
+
     const addColor = () => {
         setColors((prev) => [...prev, EXTRA_COLORS[prev.length - MODEL_COLORS.length]
             ?? { label: `색 ${prev.length + 1}`, value: `hsl(${(prev.length * 137.5 + 20) % 360}, 55%, 60%)` }]);
@@ -182,15 +216,38 @@ export default function TimetablePre() {
         .map((color, index) => ({ ...color, index, count: Object.values(cellColors).filter((colors) => colors.includes(index)).length }))
         .filter((color) => color.count > 0);
 
-    const dayBlocks = (dayKey) => layoutBlocks([
+    const modelName = (model) => {
+        const letter = MODEL_LABELS[model.total_min];
+        if (!letter) return `#${model.id}`;
+        const sameSize = models
+            .filter((m) => m.total_min === model.total_min)
+            .sort((a, b) => a.id - b.id);
+        const number = sameSize.findIndex((m) => m.id === model.id) + 1;
+        return `${letter}${number}`;
+    };
+
+    const dayBlocks = (dayKey, editable) => layoutBlocks([
         ...models.flatMap((model) => mergeRuns(model.slots
             .filter((slot) => slot.day_of_week === dayKey)
             .map((slot) => ({ start: toMin(slot.start_time), end: toMin(slot.end_time) })))
-            .map((run) => ({ ...run, id: `m${model.id}-${run.start}`, label: `#${model.id}`, color: modelColor(model.id), registered: true }))),
-        ...usedColors.flatMap((color) => mergeRuns(CELL_TIMES
+            .map((run) => ({
+                ...run,
+                id: `m${model.id}-${run.start}`,
+                modelId: model.id,
+                label: modelName(model),
+                color: modelColor(model.id),
+                registered: true,
+                size: model.total_min,
+            }))),
+        ...(editable ? usedColors : []).flatMap((color) => mergeRuns(CELL_TIMES
             .filter((time) => (cellColors[`${dayKey}-${time}`] ?? []).includes(color.index))
             .map((time) => ({ start: toMin(time), end: toMin(time) + CELL_MIN })))
-            .map((run) => ({ ...run, id: `c${color.index}-${run.start}`, color: color.value }))),
+            .map((run) => ({
+                ...run,
+                id: `c${color.index}-${run.start}`,
+                color: color.value,
+                size: color.count * CELL_MIN,
+            }))),
     ]);
 
     const handleSaveModel = async (e) => {
@@ -251,7 +308,7 @@ export default function TimetablePre() {
     };
 
     const handleDeleteModel = async (model) => {
-        if (!window.confirm(`모형 #${model.id}을 삭제할까요?`)) return;
+        if (!window.confirm(`모형 ${modelName(model)}을 삭제할까요?`)) return;
         try {
             await axios.delete(`/api/basic-timetables/${model.id}`);
             await fetchModels();
@@ -260,6 +317,89 @@ export default function TimetablePre() {
         }
     };
 
+
+    const renderGrid = (editable) => (
+        <div
+            className={`model_grid${editable ? '' : ' view'}`}
+            role="grid"
+            aria-label="기본 시간 모형 격자"
+            onPointerLeave={() => setHoveredModel(null)}>
+            <div className="model_grid_corner"/>
+            {days.map((day) => (
+                <div key={day.key} className="model_grid_day">{day.label}</div>
+            ))}
+            {CELL_TIMES.map((time) => (
+                <div key={time} className="model_grid_row" role="row">
+                    <div className="model_grid_time">
+                        {time.endsWith(':00') && <span>{time}</span>}
+                        {time === CELL_TIMES.at(-1) && <span className="end">{toHHMM(9 * 60 + CELL_TIMES.length * CELL_MIN)}</span>}
+                    </div>
+                    {days.map((day) => {
+                        const key = `${day.key}-${time}`;
+                        const colorLabels = (cellColors[key] ?? []).map((c) => colors[c].label);
+                        if (!editable) return <div key={key} role="gridcell" className={`model_cell read${time.endsWith(':30') ? ' hour_end' : ''}`} onPointerMove={(e) => handleCellHover(e, day.key, time, editable)} />;
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                role="gridcell"
+                                aria-selected={colorLabels.length > 0}
+                                aria-label={`${day.label} ${time}${colorLabels.length ? ` ${colorLabels.join(' ')}` : ''}`}
+                                className={`model_cell${time.endsWith(':30') ? ' hour_end' : ''}`}
+                                onPointerDown={(e) => handleCellPointerDown(e, key)}
+                                onPointerEnter={() => handleCellPointerEnter(key)}
+                                onPointerMove={(e) => handleCellHover(e, day.key, time, editable)}
+                                onClick={(e) => {
+                                    if (e.detail === 0) startPaint(key);
+                                }} />
+                        );
+                    })}
+                </div>
+            ))}
+            {days.map((day, dayIndex) => (
+                <div
+                    key={day.key}
+                    className="model_day_layer"
+                    aria-hidden="true"
+                    style={{ gridColumn: `${dayIndex + 2} / span 1`, gridRow: `2 / span ${CELL_TIMES.length}` }}>
+                    {dayBlocks(day.key, editable).map((block) => (
+                        <div
+                            key={block.id}
+                            className={`model_block${block.registered ? ' registered' : ''}${block.registered && block.modelId === hoveredModel ? ' highlight' : ''}`}
+                            style={{
+                                top: `${((block.start - GRID_START) / (CELL_TIMES.length * CELL_MIN)) * 100}%`,
+                                height: `${((block.end - block.start) / (CELL_TIMES.length * CELL_MIN)) * 100}%`,
+                                left: `${(block.lane / block.lanes) * 100}%`,
+                                width: `${100 / block.lanes}%`,
+                                backgroundColor: block.color,
+                            }}>
+                            {block.label}
+                        </div>
+                    ))}
+                </div>
+            ))}
+        </div>
+    );
+
+    const renderModelList = (deletable) => (
+        models.length > 0 ? (
+            <ul className="model_list">
+                {models.map((model) => (
+                    <li key={model.id}>
+                        <div>
+                            <span className="model_name"><i className="model_swatch" style={{ backgroundColor: modelColor(model.id) }} />{modelName(model)} {model.total_min}분</span>
+                            <span className="model_slots">
+                                {slotRanges(model.slots)}
+                            </span>
+                        </div>
+                        {deletable && <button type="button" className="slot_remove" onClick={() => handleDeleteModel(model)} aria-label={`모형 ${model.id} 삭제`}>×</button>}
+                    </li>
+                ))}
+            </ul>
+        ) : (
+            <p className="panel_empty">등록된 모형이 없습니다.</p>
+        )
+    );
 
     const floorOf = (room) => {
         if (/^B\d/i.test(room)) return `지하 ${room[1]}층`;
@@ -482,8 +622,30 @@ export default function TimetablePre() {
                 <button type="button" className="panel_close" onClick={() => setPanelOpen(false)} aria-label="닫기">×</button>
             </div>
 
+            <div className="semester_tabs" role="tablist" aria-label="기본 시간 모형 메뉴">
+                {[{ key: 'view', label: '열람' }, { key: 'register', label: '등록' }].map((tab) => (
+                    <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={panelTab === tab.key}
+                        className={`semester_tab ${panelTab === tab.key ? 'active' : ''}`}
+                        onClick={() => setPanelTab(tab.key)}>
+                            {tab.label}
+                    </button>
+                ))}
+            </div>
+
+            {panelTab === 'view' ? (
+            <section className="panel_section">
+                <h3>등록된 모형 ({models.length})</h3>
+                {models.length > 0 && renderGrid(false)}
+                {renderModelList(false)}
+            </section>
+            ) : (<>
             <section className="panel_section">
                 <h3>새 모형</h3>
+                <p className="model_hint">색상별로 모형을 구분해 한 번에 여러 모형을 등록할 수 있습니다. 색상마다 별도의 모형으로 저장됩니다.</p>
                 <form onSubmit={handleSaveModel}>
                     <div className="model_colors" role="radiogroup" aria-label="모형 색">
                         {colors.map((color, index) => (
@@ -500,66 +662,7 @@ export default function TimetablePre() {
                         ))}
                         <button type="button" className="model_color add" aria-label="색 추가" title="색 추가" onClick={addColor}>+</button>
                     </div>
-                    <div className="model_grid" role="grid" aria-label="기본 시간 모형 격자">
-                        <div className="model_grid_corner" />
-                        {days.map((day) => (
-                            <div key={day.key} className="model_grid_day">{day.label}</div>
-                        ))}
-                        {CELL_TIMES.map((time) => (
-                            <div key={time} className="model_grid_row" role="row">
-                                <div className="model_grid_time">
-                                    {time.endsWith(':00') && <span>{time}</span>}
-                                    {time === CELL_TIMES.at(-1) && <span className="end">{toHHMM(9 * 60 + CELL_TIMES.length * CELL_MIN)}</span>}
-                                </div>
-                                {days.map((day) => {
-                                    const key = `${day.key}-${time}`;
-                                    const colorLabels = (cellColors[key] ?? []).map((c) => colors[c].label);
-                                    return (
-                                        <button
-                                            key={key}
-                                            type="button"
-                                            role="gridcell"
-                                            aria-selected={colorLabels.length > 0}
-                                            aria-label={`${day.label} ${time}${colorLabels.length ? ` ${colorLabels.join(' ')}` : ''}`}
-                                            className={`model_cell${time.endsWith(':30') ? ' hour_end' : ''}`}
-                                            onPointerDown={(e) => {
-                                                e.preventDefault();
-                                                e.currentTarget.releasePointerCapture(e.pointerId);
-                                                dragPaint.current = startPaint(key);
-                                            }}
-                                            onPointerEnter={() => {
-                                                if (dragPaint.current !== null) paintCell(key, dragPaint.current);
-                                            }}
-                                            onClick={(e) => {
-                                                if (e.detail === 0) startPaint(key);
-                                            }} />
-                                    );
-                                })}
-                            </div>
-                        ))}
-                        {days.map((day, dayIndex) => (
-                            <div
-                                key={day.key}
-                                className="model_day_layer"
-                                aria-hidden="true"
-                                style={{ gridColumn: `${dayIndex + 2} / span 1`, gridRow: `2 / span ${CELL_TIMES.length}` }}>
-                                {dayBlocks(day.key).map((block) => (
-                                    <div
-                                        key={block.id}
-                                        className={`model_block${block.registered ? ' registered' : ''}`}
-                                        style={{
-                                            top: `${((block.start - GRID_START) / (CELL_TIMES.length * CELL_MIN)) * 100}%`,
-                                            height: `${((block.end - block.start) / (CELL_TIMES.length * CELL_MIN)) * 100}%`,
-                                            left: `${(block.lane / block.lanes) * 100}%`,
-                                            width: `${100 / block.lanes}%`,
-                                            backgroundColor: block.color,
-                                        }}>
-                                        {block.label}
-                                    </div>
-                                ))}
-                            </div>
-                        ))}
-                    </div>
+                    {renderGrid(true)}
                     <p className="model_grid_summary">
                         {usedColors.length > 0
                             ? usedColors.map((color) => `${color.label} ${color.count}칸 · ${color.count * CELL_MIN}분`).join(' / ')
@@ -576,24 +679,9 @@ export default function TimetablePre() {
 
             <section className="panel_section">
                 <h3>등록된 모형 ({models.length})</h3>
-                {models.length > 0 ? (
-                    <ul className="model_list">
-                        {models.map((model) => (
-                            <li key={model.id}>
-                                <div>
-                                    <span className="model_name"><i className="model_swatch" style={{ backgroundColor: modelColor(model.id) }} />#{model.id} · {model.total_min}분</span>
-                                    <span className="model_slots">
-                                        {slotRanges(model.slots)}
-                                    </span>
-                                </div>
-                                <button type="button" className="slot_remove" onClick={() => handleDeleteModel(model)} aria-label={`모형 ${model.id} 삭제`}>×</button>
-                            </li>
-                        ))}
-                    </ul>
-                ) : (
-                    <p className="panel_empty">등록된 모형이 없습니다.</p>
-                )}
+                {renderModelList(true)}
             </section>
+            </>)}
         </aside>
     </div>
     );
