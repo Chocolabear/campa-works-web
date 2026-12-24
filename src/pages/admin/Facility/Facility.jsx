@@ -101,19 +101,57 @@ export default function Facility() {
                     return;
                   }
 
-              const trans = jsonData.map((row) =>
+              const results = await Promise.allSettled(
+                  jsonData.map((row) =>
                     axios.post('/api/facilities',
                       {
                         facility_name: String(row['명칭'] || ''),
                         facility_description: String(row['상세 설명'] || ''),
                       })
-                );
+                  )
+              );
 
-              await Promise.all(trans);
+              let successCount = 0;
+              let duplicateCount = 0;
+              const failures = [];
 
-                alert("엑셀 등록 성공 "+ trans.length+"건 처리 완료");
-                const refreshed = await axios.get('/api/facilities');
-                setFacilityList(refreshed.data);
+              results.forEach((result, index) => {
+                  if (result.status === 'fulfilled') {
+                      successCount += 1;
+                      return;
+                  }
+
+                  const error = result.reason;
+
+                  if (error.response?.status === 409) {
+                      duplicateCount += 1;
+                      return;
+                  }
+
+                  failures.push((index + 2) + '행: ' +(error.response?.data?.message || error.message),);
+              });
+
+              let refreshError = '';
+
+              try {
+                  const refreshed = await axios.get('/api/facilities');
+                  setFacilityList(refreshed.data);
+              } catch (error) {
+                  refreshError =
+                      '\n목록 갱신에 실패했습니다. 새로고침해주세요.\n' +
+                      (error.response?.data?.message || error.message);
+              }
+
+              let message =
+                  '등록 성공 ' + successCount + '건\n' +
+                  '이미 등록됨 ' + duplicateCount + '건\n' +
+                  '등록 실패 ' + failures.length + '건';
+
+              if (failures.length > 0) {
+                  message += '\n\n' + failures.join('\n');
+              }
+
+              alert(message + refreshError);
             } catch (error) {
                 console.error('엑셀 등록 실패:', error);
                 alert('엑셀 등록 실패 ' + (error.response?.data?.detail || '통신 오류'));

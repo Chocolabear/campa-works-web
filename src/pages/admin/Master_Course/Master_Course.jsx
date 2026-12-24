@@ -326,6 +326,7 @@ export default function Course() {
                     const isCoreValue = String(row['is_core'] || '').trim().toUpperCase() === 'Y';
 
                     return axios.post('/api/master-courses', {
+                        course_code: String(row['과목코드']).trim(),
                         course_name: String(row['과목명'] || ''),
                         course_en_name: String(row['과목영문명'] || ''),
                         credit: Number(row['학점']) || 0,
@@ -337,18 +338,52 @@ export default function Course() {
                     })
                 });
 
-                const connected =await Promise.allSettled(trans);
-                const SuccessCnt = connected.filter(result => result.status === 'fulfilled').length;
-                const FailCnt = connected.filter(result => result.status === 'rejected').length;
-                
-                if (FailCnt > 0) {
-                    alert("엑셀 등록 성공 " + SuccessCnt + "건, 실패 " + FailCnt + "건 (중복된 과목 코드)");
-                } else {
-                    alert("엑셀 등록 성공 " + SuccessCnt + "건 처리 완료");
+                const results = await Promise.allSettled(trans);
+
+                let successCount = 0;
+                let duplicateCount = 0;
+                const failures = [];
+
+                results.forEach((result, index) => {
+                    if (result.status === 'fulfilled') {
+                        successCount += 1;
+                        return;
+                    }
+
+                    const error = result.reason;
+
+                    if (error.response?.status === 409) {
+                        duplicateCount += 1;
+                        return;
+                    }
+
+                    failures.push(
+                        (index + 2) + '행: ' +
+                        (error.response?.data?.message || error.message),
+                    );
+                });
+
+                let refreshError = '';
+
+                try {
+                    const refreshed = await axios.get('/api/master-courses');
+                    setCourseList(refreshed.data);
+                } catch (error) {
+                    refreshError =
+                        '\n목록 갱신에 실패했습니다. 새로고침해주세요.\n' +
+                        (error.response?.data?.message || error.message);
                 }
 
-                const refreshed = await axios.get('/api/master-courses');
-                setCourseList(refreshed.data);
+                let message =
+                    '등록 성공 ' + successCount + '건\n' +
+                    '이미 등록됨 ' + duplicateCount + '건\n' +
+                    '등록 실패 ' + failures.length + '건';
+
+                if (failures.length > 0) {
+                    message += '\n\n' + failures.join('\n');
+                }
+
+                alert(message + refreshError);
             } catch (error) {
                 console.error('엑셀 등록 실패:', error);
                 alert('엑셀 등록 실패 ' + (error.response?.data?.detail || '통신 오류'));

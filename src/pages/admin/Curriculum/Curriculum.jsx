@@ -378,7 +378,7 @@ export default function Curriculum() {
                 setCourseLinks(ccRes.data);
 
                 const failedText = failed.length > 0 ? '\n\n' + failed.slice(0, 20).join('\n') : '';
-                alert(`등록 ${added}건 / 이미 있음 ${existed}건 / 실패 ${failed.length}건` + failedText);
+                alert(`등록 성공 ${added}건\n이미 등록됨 ${existed}건\n등록 실패 ${failed.length}건` + failedText);
             } catch (error) {
                 alert('다중 등록 실패\n' + (error.response?.data?.message || error.message));
             } finally {
