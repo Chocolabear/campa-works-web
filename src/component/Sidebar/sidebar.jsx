@@ -17,7 +17,7 @@ const menuItems = {
   ADMIN: [
     { name: '대시보드', path: '/dashboard', icon: dashboardIcon },
     { name: '시설 관리', path: '/facility', icon: facilityIcon },
-    { name: '강의실 관리', path: '/lectureroom', icon: classroomIcon },
+    { name: '강의실 관리', path: '/classroom', icon: classroomIcon },
     { name: '학기 관리', path: '/semesters', icon: semesterIcon },
     { name: '전공 관리', path: '/majors', icon: majorIcon },
     { name: '과목 관리', path: '/mastercourse', icon: courseIcon },
