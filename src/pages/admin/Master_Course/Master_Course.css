@@ -190,10 +190,6 @@
   text-overflow: ellipsis;
 }
 
-.course_table td.semester_cell {
-  white-space: pre-line;
-}
-
 .clickable_row {
   cursor: pointer;
 }

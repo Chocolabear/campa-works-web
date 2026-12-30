@@ -211,11 +211,27 @@ export default function Course() {
         return entries.some((entry) => entry.codes.includes(selectedMajorCode));
     };
 
+    const matchesSearch = (course) => {
+        const term = searchTerm.trim().toLowerCase();
+        if (!term) return true;
+        const entries = majorMap[course.id]?.[tabKey] || [];
+        const fields = [
+            course.course_name,
+            course.course_code,
+            course.course_en_name,
+            course.course_type === 'GRADUATE' ? '대학원' : '학부',
+            ...entries.map((entry) => entry.name),
+            ...entries.flatMap((entry) => entry.codes),
+            ...entries.map((entry) => CATEGORY_LABEL[entry.category]),
+        ];
+        return fields.some((field) => field?.toLowerCase().includes(term));
+    };
+
     const filteredCourses = courseList.filter(
         (course) =>
             semesterMap[course.id]?.includes(tabKey) &&
             inSelectedMajor(course) &&
-            (course.course_name?.toLowerCase().includes(searchTerm.toLowerCase()) || course.course_code?.toLowerCase().includes(searchTerm.toLowerCase())));
+            matchesSearch(course));
 
     const majorEntries = (course) => [...(majorMap[course.id]?.[tabKey] || [])].sort((x, y) => x.grade - y.grade || x.name.localeCompare(y.name, 'ko'));
     const majorText = (course) => {
@@ -621,7 +637,7 @@ export default function Course() {
             <div className="search_container">
                 <img src={searchIcon} alt="검색 아이콘" className="search_icon_img" />
                 <input 
-                    type="text" className="search_input" placeholder="검색어를 입력해주세요." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
+                    type="text" className="search_input" placeholder="검색어를 입력해주세요" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}/>
             </div>
 
             <div className="tab_row master_tab_row">
@@ -679,7 +695,7 @@ export default function Course() {
                 <thead>
                     <tr>
                         <th style={{ width: "5%" }}>#</th>
-                        <th style={{ width: "14%", cursor: "pointer" }} onClick={() => handleSort('course_name')}>
+                        <th style={{ width: "19%", cursor: "pointer" }} onClick={() => handleSort('course_name')}>
                             과목명 {sortConfig.key === 'course_name' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
                         <th style={{ width: "10%", cursor: "pointer" }} onClick={() => handleSort('course_code')}>
@@ -690,9 +706,6 @@ export default function Course() {
                         </th>
                         <th style={{ width: "20%", cursor: "pointer" }} onClick={() => handleSort('major')}>
                             전공 {sortConfig.key === 'major' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
-                        </th>
-                        <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('semester')}>
-                            학기 {sortConfig.key === 'semester' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
                         </th>
                         <th style={{ width: "5%", cursor: "pointer" }} onClick={() => handleSort('section')}>
                             분반 {sortConfig.key === 'section' ? (sortConfig.direction === 'asc' ? '▲' : '▼') : '↕'}
@@ -722,7 +735,6 @@ export default function Course() {
                             <td className="bcourse_code">{course.course_code || '-'}</td>
                             <td>{gradeText(course) || '-'}</td>
                             <td className="major_cell">{majorText(course) || '-'}</td>
-                            <td className="semester_cell">{['FIRST', 'SUMMER', 'SECOND', 'WINTER'].filter((s) => semesterMap[course.id]?.includes(`${selectedYear}-${s}`)).map((s) => SEMESTER_LABEL[s]).join('\n') || '-'}</td>
                             <td className={sectionCount[course.id]?.[tabKey] ? '' : 'no_section'}>{sectionCount[course.id]?.[tabKey] || 0}</td>
                             <td>{`${course.credit ?? 0}-${course.lecture ?? 0}-${course.practice ?? 0}`}</td>
                             <td>{course.course_type === 'GRADUATE' ? '대학원' : course.course_type === 'UNDERGRADUATE' ? '학부' : '-'}</td>
