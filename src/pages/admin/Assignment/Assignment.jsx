@@ -7,7 +7,6 @@ const POSITION_LABEL = {
     PROFESSOR: '전임 교수', INVITED: '초빙 교수', CONCURRENT: '겸임 교수',
     VISITING: '방문 교수', EMERITUS: '명예 교수',
 };
-const semesterOf = (course) => course?.course_curriculum?.curriculum?.semester;
 const masterOf = (course) => course?.course_curriculum?.master_course_id;
 const professorName = (p) => p?.user?.username || '-';
 const positionText = (p) => POSITION_LABEL[p?.position] || p?.position || '-';
@@ -58,7 +57,10 @@ export default function Assignment() {
     }, []);
 
     const tab = activeSemesters.find((semester) => semester.id === selectedSemesterId) || latestActiveSemester(activeSemesters);
-    const inTab = (course) => semesterOf(course)?.year === tab?.year && semesterOf(course)?.semester_ === tab?.semester_;
+    const inTab = (course) => {
+        const curriculum = course?.course_curriculum?.curriculum;
+        return curriculum?.semester?.year + curriculum?.grade - 1 === tab?.year && curriculum?.semester?.semester_ === tab?.semester_;
+    };
 
     const tabCourses = courses.filter(inTab);
     const tabAssignments = assignments.filter((a) => inTab(a.course));
@@ -137,11 +139,7 @@ export default function Assignment() {
         setAssignments((await axios.get('/api/course-assignments')).data);
     };
 
-    const offeredInTab = (course) => {
-        const curriculum = course?.course_curriculum?.curriculum;
-        return curriculum?.semester?.year + curriculum?.grade - 1 === tab?.year && curriculum?.semester?.semester_ === tab?.semester_;
-    };
-    const offeredAssignmentCount = assignments.filter((a) => offeredInTab(a.course)).length;
+    const offeredAssignmentCount = tabAssignments.length;
 
     const autoAssign = async () => {
         const label = `${tab.year}년 ${SEMESTER_LABELS[tab.semester_] || tab.semester_}`;
