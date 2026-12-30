@@ -289,6 +289,14 @@
   gap: 12px;
 }
 
+.tab_row.master_tab_row .section_btn {
+  margin-left: auto;
+}
+
+.tab_row.master_tab_row + .table_container {
+  margin-top: 0;
+}
+
 .master-semester-picker {
   display: flex;
   align-items: center;
