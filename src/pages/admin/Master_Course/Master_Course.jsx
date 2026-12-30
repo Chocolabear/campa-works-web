@@ -214,12 +214,13 @@ export default function Course() {
     const matchesSearch = (course) => {
         const term = searchTerm.trim().toLowerCase();
         if (!term) return true;
+        if (term === '학부') return course.course_type === 'UNDERGRADUATE';
+        if (term === '대학원') return course.course_type === 'GRADUATE';
         const entries = majorMap[course.id]?.[tabKey] || [];
         const fields = [
             course.course_name,
             course.course_code,
             course.course_en_name,
-            course.course_type === 'GRADUATE' ? '대학원' : '학부',
             ...entries.map((entry) => entry.name),
             ...entries.flatMap((entry) => entry.codes),
             ...entries.map((entry) => CATEGORY_LABEL[entry.category]),
