@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import './Assignment.css';
 import axios from 'axios';
+import * as XLSX from 'xlsx';
 import searchIcon from '../../../assets/icons/sear.png';
 import { latestActiveSemester, SEMESTER_LABELS, sortSemestersNewestFirst } from '../../../utils/semester';
 const POSITION_LABEL = {
@@ -10,7 +11,12 @@ const POSITION_LABEL = {
 const masterOf = (course) => course?.course_curriculum?.master_course_id;
 const professorName = (p) => p?.user?.username || '-';
 const positionText = (p) => POSITION_LABEL[p?.position] || p?.position || '-';
+const CATEGORY_LABEL = {
+    MAJOR_REQUIRED: '전공', MAJOR_ELECTIVE: '전공', GENERAL_ELECTIVE: '교양',
+    TEACHER_EDUCATION: '교직', FREE_ELECTIVE: '일반선택',
+};
 const courseText = (course) => `${masterOf(course)?.course_name || '-'} (${course?.section_number}분반)`;
+
 
 export default function Assignment() {
     const [searchTerm, setSearchTerm] = useState('');
@@ -26,7 +32,8 @@ export default function Assignment() {
     const [selectedProfessorId, setSelectedProfessorId] = useState(null);
     const [manualCourseId, setManualCourseId] = useState('');
     const [saving, setSaving] = useState(false);
-    const [autoAssigning, setAutoAssigning] = useState(false);
+      const [autoAssigning, setAutoAssigning] = useState(false);
+    const [exporting, setExporting] = useState(false);
 
     useEffect(() => {
         const fetchAll = async () => {
@@ -62,25 +69,37 @@ export default function Assignment() {
         return curriculum?.semester?.year + curriculum?.grade - 1 === tab?.year && curriculum?.semester?.semester_ === tab?.semester_;
     };
 
-    const tabCourses = courses.filter(inTab);
-    const tabAssignments = assignments.filter((a) => inTab(a.course));
+    const indexTab = (courseList, assignmentList, quotaList, professorList) => {
+        const tabAssignments = assignmentList.filter((a) => inTab(a.course));
+        const assignmentsByProfessor = {};
+        const assignedProfessorsByCourse = {};
+        tabAssignments.forEach((a) => {
+            (assignmentsByProfessor[a.professor.id] ||= []).push(a);
+            (assignedProfessorsByCourse[a.course.id] ||= []).push(a.professor);
+        });
+        const quotaByProfessor = {};
+        quotaList
+            .filter((q) => q.semester?.year === tab?.year && q.semester?.semester_ === tab?.semester_)
+            .forEach((q) => { quotaByProfessor[q.professor.id] = q; });
+        return {
+            tabCourses: courseList.filter(inTab),
+            tabAssignments,
+            assignmentsByProfessor,
+            assignedProfessorsByCourse,
+            quotaByProfessor,
+            activeProfessors: professorList.filter((p) => p.professor_status === 'ACTIVE'),
+        };
+    };
+
+    const {
+        tabCourses, tabAssignments, assignmentsByProfessor, assignedProfessorsByCourse, quotaByProfessor, activeProfessors,
+    } = indexTab(courses, assignments, quotas, professors);
     const tabPreferences = preferences.filter((p) => inTab(p.course));
 
-    const assignmentsByProfessor = {};
-    const assignedProfessorsByCourse = {};
-    tabAssignments.forEach((a) => {
-        (assignmentsByProfessor[a.professor.id] ||= []).push(a);
-        (assignedProfessorsByCourse[a.course.id] ||= []).push(a.professor);
-    });
     const preferencesByProfessor = {};
     tabPreferences.forEach((p) => {
         (preferencesByProfessor[p.professor.id] ||= []).push(p);
     });
-    const quotaByProfessor = {};
-    quotas
-        .filter((q) => q.semester?.year === tab?.year && q.semester?.semester_ === tab?.semester_)
-        .forEach((q) => { quotaByProfessor[q.professor.id] = q; });
-
     const loadOf = (professorId) => {
         const list = assignmentsByProfessor[professorId] || [];
         const credit = list.reduce((sum, a) => sum + (masterOf(a.course)?.credit ?? 0), 0);
@@ -96,7 +115,6 @@ export default function Assignment() {
         };
     };
 
-    const activeProfessors = professors.filter((p) => p.professor_status === 'ACTIVE');
     const assignedCourseCount = tabCourses.filter((c) => assignedProfessorsByCourse[c.id]?.length).length;
     const term = searchTerm.toLowerCase();
     const filteredProfessors = activeProfessors
@@ -140,6 +158,136 @@ export default function Assignment() {
     };
 
     const offeredAssignmentCount = tabAssignments.length;
+
+    const courseSheet = (data, semesterText, majorOf) => {
+        const { tabCourses, assignedProfessorsByCourse } = data;
+        const groups = {};
+        tabCourses.forEach((course) => {
+            const group = masterOf(course)?.course_type === 'GRADUATE' ? '대학원' : majorOf(course) || '기타';
+            const ccId = course.course_curriculum?.id;
+            ((groups[group] ||= {})[ccId] ||= []).push(course);
+        });
+        const maxSections = Math.max(1, ...Object.values(groups).flatMap((byCc) => Object.values(byCc).map((list) => list.length)));
+        const header = [
+            '학년', '과목코드', '과목명', '강의언어', '필수', '합반', '설계.실습', '분반수', '학점', '정원', '과목구분',
+            ...Array.from({ length: maxSections }, (_, index) => `담당교수 ${index + 1}`),
+        ];
+
+        const aoa = [];
+        const merges = [];
+        Object.keys(groups)
+            .sort((a, b) => (a === '대학원') - (b === '대학원') || a.localeCompare(b, 'ko'))
+            .forEach((group) => {
+                merges.push({ s: { r: aoa.length, c: 0 }, e: { r: aoa.length, c: header.length - 1 } });
+                aoa.push([`${group} 교과목개설(${tab.year}년 ${SEMESTER_LABELS[tab.semester_] || tab.semester_})`]);
+                aoa.push(header);
+                Object.values(groups[group])
+                    .map((list) => [...list].sort((a, b) => a.section_number - b.section_number))
+                    .sort((a, b) =>
+                        (a[0].course_curriculum?.curriculum?.grade ?? 0) - (b[0].course_curriculum?.curriculum?.grade ?? 0) ||
+                        (masterOf(a[0])?.course_name || '').localeCompare(masterOf(b[0])?.course_name || '', 'ko'))
+                    .forEach((list) => {
+                        const first = list[0];
+                        const master = masterOf(first);
+                        const category = first.course_curriculum?.course_category;
+                        const professorsText = list.map((course) => {
+                            const names = (assignedProfessorsByCourse[course.id] || []).map(professorName).join(', ');
+                            return names && course.language === 'ENGLISH' ? `${names}(영어)` : names;
+                        });
+                        aoa.push([
+                            first.course_curriculum?.curriculum?.grade ?? '',
+                            master?.course_code || '',
+                            master?.course_name || '',
+                            list.some((course) => course.language === 'ENGLISH') ? '영어' : '',
+                            category === 'MAJOR_REQUIRED' ? '필수' : '',
+                            '',
+                            '',
+                            list.length,
+                            `${master?.credit ?? 0}-${master?.lecture ?? 0}-${master?.practice ?? 0}`,
+                            first.capacity ?? '',
+                            CATEGORY_LABEL[category] || category || '',
+                            ...professorsText,
+                        ]);
+                    });
+                aoa.push([]);
+            });
+
+        const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+        worksheet['!merges'] = merges;
+        worksheet['!cols'] = header.map((_, index) => ({ wch: index === 2 ? 28 : index > 10 ? 16 : 9 }));
+        return worksheet;
+    };
+
+    const exportExcel = async () => {
+        setExporting(true);
+        let data;
+        try {
+            const [courseRes, assignRes, quotaRes, profRes] = await Promise.all([
+                axios.get('/api/courses'),
+                axios.get('/api/course-assignments'),
+                axios.get('/api/professor-quotas'),
+                axios.get('/api/professors'),
+            ]);
+            setCourses(courseRes.data);
+            setAssignments(assignRes.data);
+            setQuotas(quotaRes.data);
+            setProfessors(profRes.data);
+            data = indexTab(courseRes.data, assignRes.data, quotaRes.data, profRes.data);
+        } catch (error) {
+            alert('엑셀 내보내기 실패\n' + (error.response?.data?.message || error.message));
+            return;
+        } finally {
+            setExporting(false);
+        }
+        const { tabAssignments, assignmentsByProfessor, quotaByProfessor, activeProfessors } = data;
+        const semesterText = `${tab.year}.${SEMESTER_LABELS[tab.semester_] || tab.semester_}`;
+        const majorOf = (course) => course?.course_curriculum?.curriculum?.major?.major_name;
+        const majorColumns = [...new Set(tabAssignments
+            .filter((a) => masterOf(a.course)?.course_type !== 'GRADUATE')
+            .map((a) => majorOf(a.course))
+            .filter(Boolean))]
+            .sort((a, b) => a.localeCompare(b, 'ko'));
+        const columns = [
+            '책임학점', '담당학점', '비고', '성명',
+            ...majorColumns,
+            '기타(자율/연계/융합/교양)', '책임시수 미포함', '연구윤리 개설여부', '대학원', '계약학과',
+            '책임시수 미포함학점', '시간표 편성시 유의사항',
+        ];
+        const columnOf = (course) => {
+            if (masterOf(course)?.course_type === 'GRADUATE') return columns.indexOf('대학원');
+            const index = majorColumns.indexOf(majorOf(course));
+            return index >= 0 ? 4 + index : columns.indexOf('기타(자율/연계/융합/교양)');
+        };
+
+        const rows = [...activeProfessors]
+            .sort((a, b) => professorName(a).localeCompare(professorName(b), 'ko'))
+            .map((professor) => {
+                const row = columns.map(() => '');
+                const list = [...(assignmentsByProfessor[professor.id] || [])]
+                    .sort((a, b) => (masterOf(a.course)?.course_name || '').localeCompare(masterOf(b.course)?.course_name || '', 'ko'));
+                list.forEach((a) => {
+                    const name = masterOf(a.course)?.course_name + (a.course.language === 'ENGLISH' ? '(영어)' : '');
+                    const column = columnOf(a.course);
+                    row[column] = row[column] ? `${row[column]}\n${name}` : name;
+                });
+                row[0] = quotaByProfessor[professor.id]?.quota_value ?? '';
+                row[3] = professorName(professor);
+                row[1] = list.reduce((sum, a) => sum + (masterOf(a.course)?.credit ?? 0), 0);
+                return row;
+            });
+
+        const worksheet = XLSX.utils.aoa_to_sheet([
+            [`${semesterText} 개설전공별 담당교수 배정`],
+            columns,
+            ...rows,
+        ]);
+        worksheet['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: columns.length - 1 } }];
+        worksheet['!cols'] = columns.map((_, index) => ({ wch: index < 4 ? 10 : 24 }));
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, courseSheet(data, semesterText, majorOf), `${semesterText} 교과목별배정`);
+        XLSX.utils.book_append_sheet(workbook, worksheet, `${semesterText} 담당교수별배정`);
+        XLSX.writeFile(workbook, `${semesterText}_교과목별_교수별배정.xlsx`);
+    };
 
     const autoAssign = async () => {
         const label = `${tab.year}년 ${SEMESTER_LABELS[tab.semester_] || tab.semester_}`;
@@ -229,6 +377,9 @@ export default function Assignment() {
                         disabled={saving || autoAssigning || offeredAssignmentCount > 0}
                         title={offeredAssignmentCount > 0 ? `이미 배정 ${offeredAssignmentCount}건이 있습니다.` : undefined}>
                         {autoAssigning ? '배정 중…' : offeredAssignmentCount > 0 ? `배정 완료 (${offeredAssignmentCount}건)` : '교수 배정 자동 실행'}
+                    </button>
+                    <button type="button" className="auto_assign_btn" onClick={exportExcel} disabled={!tab || exporting}>
+                        {exporting ? '내보내는 중…' : '엑셀 내보내기'}
                     </button>
                 </div>
                 <div className="assign_side">
